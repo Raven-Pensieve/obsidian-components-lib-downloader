@@ -123,6 +123,13 @@
 	box-shadow: 0 6px 14px rgb(15 23 42 / 0.08);
 }
 
+.cld-meta-pill-sync {
+	color: var(--text-muted);
+	font-weight: 500;
+	border: 1px dashed var(--background-modifier-border);
+	opacity: 0.85;
+}
+
 .cld-hero-link-row {
 	display: flex;
 	align-items: center;
@@ -207,6 +214,20 @@
 	transform: translateY(-1px);
 	box-shadow: 0 10px 20px rgb(15 23 42 / 0.08);
 	border-color: var(--interactive-accent);
+}
+
+.cld-toolbar-button.is-stale {
+	border-color: var(--text-error, rgb(220 38 38));
+	color: var(--text-error, rgb(220 38 38));
+}
+
+.cld-toolbar-stale-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--text-error, rgb(220 38 38));
+	box-shadow: 0 0 0 2px var(--background-secondary);
+	flex-shrink: 0;
 }
 
 .cld-toolbar-path {

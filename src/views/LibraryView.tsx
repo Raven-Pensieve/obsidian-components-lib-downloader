@@ -77,7 +77,39 @@ export class LibraryView extends ItemView {
 			await this.refreshActivePreset();
 			return;
 		}
+
+		// 缓存命中：先用缓存渲染（保持切换流畅），再后台 delta 刷新
 		this.renderReactView();
+		if (this.plugin.settings.feishu.refresh.autoRefreshOnPresetSwitch) {
+			void this.silentRefreshActivePreset();
+		}
+	}
+
+	/**
+	 * 后台静默刷新：调用 loadLibraryCards 走 TTL + delta 检测；
+	 * 只有当数据真的变化时才会触发一次 re-render。
+	 */
+	async silentRefreshActivePreset() {
+		if (!hasFeishuCredentials(this.plugin)) {
+			return;
+		}
+		try {
+			const nextCards = await this.plugin.loadLibraryCards(
+				this.activePreset,
+				false,
+				{ silentDelta: true },
+			);
+			const current = this.cardsByPreset[this.activePreset];
+			if (!current || !areCardsEqualByRecord(current, nextCards)) {
+				this.cardsByPreset[this.activePreset] = nextCards;
+				this.renderReactView();
+			}
+		} catch (error) {
+			console.warn(
+				"[components-lib-downloader] Silent background refresh failed",
+				error,
+			);
+		}
 	}
 
 	async refreshActivePreset() {
@@ -91,7 +123,10 @@ export class LibraryView extends ItemView {
 		this.renderReactView();
 		try {
 			this.cardsByPreset[this.activePreset] =
-				await this.plugin.loadLibraryCards(this.activePreset);
+				await this.plugin.loadLibraryCards(
+					this.activePreset,
+					true, // 用户手动点击刷新，强制全量拉取并绕过 TTL
+				);
 		} catch (error) {
 			new Notice(
 				error instanceof Error
@@ -111,6 +146,7 @@ export class LibraryView extends ItemView {
 				activePreset={this.activePreset}
 				cards={this.cardsByPreset[this.activePreset] ?? []}
 				loading={this.loading}
+				lastSyncedAt={this.plugin.getLibraryCachedAt(this.activePreset)}
 				onPresetChange={(preset) => {
 					void this.setActivePreset(preset);
 				}}
@@ -141,6 +177,7 @@ type LibraryViewAppProps = {
 	activePreset: FeishuLibraryPreset;
 	cards: FeishuLibraryCard[];
 	loading: boolean;
+	lastSyncedAt: number | null;
 	onPresetChange: (preset: FeishuLibraryPreset) => void;
 	onRefresh: () => void;
 	onEditDownloadPath: (preset: FeishuLibraryPreset) => Promise<void>;
@@ -169,6 +206,19 @@ function LibraryViewApp(props: LibraryViewAppProps) {
 		() => buildMasonryColumns(sortedCards, columnCount),
 		[sortedCards, columnCount],
 	);
+
+	// 监听 plugin 的缓存更新事件（后台 delta 刷新命中变化时触发）
+	const [, forceRerender] = useState(0);
+	useEffect(() => {
+		const unsubscribe = props.plugin.onLibraryCacheUpdated(
+			(updatedPreset) => {
+				if (updatedPreset === props.activePreset) {
+					forceRerender((n) => n + 1);
+				}
+			},
+		);
+		return unsubscribe;
+	}, [props.plugin, props.activePreset]);
 
 	useEffect(() => {
 		const element = gridRef.current;
@@ -218,6 +268,7 @@ function LibraryViewApp(props: LibraryViewAppProps) {
 							<Link2 size={14} />
 							<span>{presetLabel}</span>
 						</div>
+						<SyncStatusPill lastSyncedAt={props.lastSyncedAt} />
 						{presetInfo.contributeUrl ? (
 							<a
 								className="cld-meta-pill cld-meta-pill-link"
@@ -277,11 +328,27 @@ function LibraryViewApp(props: LibraryViewAppProps) {
 				<div className="cld-toolbar">
 					<button
 						type="button"
-						className="cld-toolbar-button"
+						className={
+							isCacheStale(props.lastSyncedAt)
+								? "cld-toolbar-button is-stale"
+								: "cld-toolbar-button"
+						}
 						onClick={props.onRefresh}
+						title={
+							props.lastSyncedAt
+								? LL.view.actions.lastSynced({
+										time: formatRelativeTime(
+											props.lastSyncedAt,
+										),
+									})
+								: LL.view.actions.refreshCurrentLibrary()
+						}
 					>
 						<FolderSync size={16} />
 						<span>{LL.view.actions.refreshCurrentLibrary()}</span>
+						{isCacheStale(props.lastSyncedAt) ? (
+							<span className="cld-toolbar-stale-dot" />
+						) : null}
 					</button>
 					<button
 						type="button"
@@ -950,4 +1017,96 @@ function hasFeishuCredentials(plugin: CPlugin) {
 		plugin.settings.feishu.appId.trim() &&
 		plugin.settings.feishu.appSecret.trim(),
 	);
+}
+
+/**
+ * 判断缓存是否"陈旧"——超过 TTL 一倍以上视为陈旧（用于刷新按钮红点）。
+ */
+function isCacheStale(lastSyncedAt: number | null): boolean {
+	if (!lastSyncedAt) {
+		return true;
+	}
+	const ttlMinutes =
+		// 通过 props 难以访问 settings，直接通过 lastSyncedAt 与 1 小时阈值比较
+		// （TTL 默认 10 分钟，1 小时覆盖了大部分用户感知为"过期"的场景）
+		60;
+	return Date.now() - lastSyncedAt > ttlMinutes * 60_000;
+}
+
+function formatRelativeTime(timestamp: number): string {
+	const deltaSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000));
+	if (deltaSec < 60) {
+		return LL.view.sync.justNow();
+	}
+	const minutes = Math.floor(deltaSec / 60);
+	if (minutes < 60) {
+		return LL.view.sync.minutesAgo({ count: minutes });
+	}
+	const hours = Math.floor(minutes / 60);
+	if (hours < 24) {
+		return LL.view.sync.hoursAgo({ count: hours });
+	}
+	const days = Math.floor(hours / 24);
+	return LL.view.sync.daysAgo({ count: days });
+}
+
+function SyncStatusPill(props: { lastSyncedAt: number | null }) {
+	if (!props.lastSyncedAt) {
+		return null;
+	}
+	return (
+		<div
+			className="cld-meta-pill cld-meta-pill-sync"
+			title={LL.view.actions.lastSynced({
+				time: formatRelativeTime(props.lastSyncedAt),
+			})}
+		>
+			<Clock3 size={14} />
+			<span>{formatRelativeTime(props.lastSyncedAt)}</span>
+		</div>
+	);
+}
+
+/**
+ * 比较两组卡片是否完全一致（基于 record id 与 file_token）。
+ * 用于后台 delta 刷新命中后，决定是否需要触发 UI 重渲染。
+ */
+function areCardsEqualByRecord(
+	left: FeishuLibraryCard[],
+	right: FeishuLibraryCard[],
+): boolean {
+	if (left.length !== right.length) {
+		return false;
+	}
+	for (let i = 0; i < left.length; i++) {
+		const l = left[i];
+		const r = right[i];
+		if (
+			l.recordId !== r.recordId ||
+			l.title !== r.title ||
+			l.attachmentGroups.length !== r.attachmentGroups.length
+		) {
+			return false;
+		}
+		for (let g = 0; g < l.attachmentGroups.length; g++) {
+			const lg = l.attachmentGroups[g];
+			const rg = r.attachmentGroups[g];
+			if (
+				lg.fieldName !== rg.fieldName ||
+				lg.attachments.length !== rg.attachments.length
+			) {
+				return false;
+			}
+			for (let a = 0; a < lg.attachments.length; a++) {
+				if (
+					lg.attachments[a].file_token !==
+						rg.attachments[a].file_token ||
+					lg.attachments[a].name !== rg.attachments[a].name
+				) {
+					return false;
+				}
+			}
+		}
+	}
+	return true;
 }

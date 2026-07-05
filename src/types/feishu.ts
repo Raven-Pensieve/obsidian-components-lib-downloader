@@ -35,6 +35,8 @@ export interface FeishuAttachment {
 export interface FeishuRecord {
 	record_id: string;
 	fields: Record<string, unknown>;
+	created_time?: number;
+	last_modified_time?: number;
 }
 
 export interface FeishuBitableSearchResponse {
