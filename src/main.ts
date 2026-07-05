@@ -38,6 +38,22 @@ interface CachedPreviewUrl {
 	createdAt: number;
 }
 
+interface PersistedCache {
+	version: 1;
+	records: Partial<Record<FeishuLibraryPreset, CachedRecords>>;
+}
+
+const CACHE_FILE_VERSION = 1;
+const PERSIST_DEBOUNCE_MS = 2000;
+
+function isPersistedCache(value: unknown): value is PersistedCache {
+	if (!value || typeof value !== "object") {
+		return false;
+	}
+	const record = value as Record<string, unknown>;
+	return record.version === CACHE_FILE_VERSION && "records" in record;
+}
+
 function computeMaxLastModified(records: FeishuRecord[]): number {
 	let max = 0;
 	for (const record of records) {
@@ -95,9 +111,15 @@ export default class CPlugin extends Plugin {
 	downloadedFiles: Record<string, DownloadedFileState> = {};
 	libraryRecordsCache: Partial<Record<FeishuLibraryPreset, CachedRecords>> =
 		{};
+	private cachePersistTimer?: number;
+
+	private get cacheFilePath(): string {
+		return `${this.manifest.dir ?? "."}/cache.json`;
+	}
 
 	async onload() {
 		await this.settingsStore.loadSettings();
+		await this.loadPersistedCache();
 
 		this.registerLeafViews();
 
@@ -113,7 +135,77 @@ export default class CPlugin extends Plugin {
 		}
 		this.attachmentPreviewUrlCache.clear();
 		this.authService.clear();
+		// 卸载时立即把内存里的 records 缓存落盘（取消未触发的防抖并直接写入）
+		if (this.cachePersistTimer !== undefined) {
+			window.clearTimeout(this.cachePersistTimer);
+			this.cachePersistTimer = undefined;
+		}
+		void this.persistCacheNow();
 		console.info("[components-lib-downloader] Plugin unloaded");
+	}
+
+	/**
+	 * 从插件配置目录的 cache.json 加载持久化缓存。
+	 * 文件缺失或格式不符时静默跳过，不影响插件启动。
+	 */
+	private async loadPersistedCache() {
+		try {
+			const path = this.cacheFilePath;
+			if (!(await this.app.vault.adapter.exists(path))) {
+				return;
+			}
+			const raw = await this.app.vault.adapter.read(path);
+			const parsed: unknown = JSON.parse(raw);
+			if (!isPersistedCache(parsed)) {
+				console.warn(
+					"[components-lib-downloader] Discarded cache.json: schema mismatch",
+				);
+				return;
+			}
+			this.libraryRecordsCache = parsed.records;
+			console.info(
+				"[components-lib-downloader] Loaded persisted records cache",
+				{
+					presets: Object.keys(parsed.records),
+				},
+			);
+		} catch (error) {
+			console.warn(
+				"[components-lib-downloader] Failed to load persisted cache",
+				error,
+			);
+		}
+	}
+
+	/**
+	 * 防抖落盘：避免短时间内多次 cache 变更（例如连续切库）触发多次磁盘写入。
+	 */
+	private schedulePersistCache() {
+		if (this.cachePersistTimer !== undefined) {
+			window.clearTimeout(this.cachePersistTimer);
+		}
+		this.cachePersistTimer = window.setTimeout(() => {
+			this.cachePersistTimer = undefined;
+			void this.persistCacheNow();
+		}, PERSIST_DEBOUNCE_MS);
+	}
+
+	private async persistCacheNow() {
+		try {
+			const payload: PersistedCache = {
+				version: CACHE_FILE_VERSION,
+				records: this.libraryRecordsCache,
+			};
+			await this.app.vault.adapter.write(
+				this.cacheFilePath,
+				JSON.stringify(payload),
+			);
+		} catch (error) {
+			console.warn(
+				"[components-lib-downloader] Failed to persist records cache",
+				error,
+			);
+		}
 	}
 
 	async saveSettings() {
@@ -331,6 +423,7 @@ export default class CPlugin extends Plugin {
 				fetchedAt: Date.now(),
 				maxLastModified,
 			};
+			this.schedulePersistCache();
 			console.debug(
 				"[components-lib-downloader] Delta check: no changes, renew fetchedAt only",
 				{ preset },
@@ -345,6 +438,7 @@ export default class CPlugin extends Plugin {
 		};
 		// 内容已变化：清掉该 preset 下不再存在的预览图 blob
 		this.invalidatePreviewCache(preset);
+		this.schedulePersistCache();
 		if (options.silentDelta) {
 			try {
 				this.notifyLibraryCacheUpdated(preset);
@@ -365,6 +459,21 @@ export default class CPlugin extends Plugin {
 	getLibraryCachedAt(preset: FeishuLibraryPreset): number | null {
 		const cached = this.libraryRecordsCache[preset];
 		return cached && cached.records.length > 0 ? cached.fetchedAt : null;
+	}
+
+	/**
+	 * 同步地从内存缓存构建卡片，**不触发任何网络请求**。
+	 * 用于视图（重新）打开时立即渲染，避免每次重开都看到 loading 骨架。
+	 * 没有缓存时返回 null。
+	 */
+	getCachedLibraryCards(
+		preset: FeishuLibraryPreset,
+	): FeishuLibraryCard[] | null {
+		const cached = this.libraryRecordsCache[preset];
+		if (!cached || cached.records.length === 0) {
+			return null;
+		}
+		return buildLibraryCards(preset, cached.records);
 	}
 
 	private readonly libraryCacheListeners = new Set<

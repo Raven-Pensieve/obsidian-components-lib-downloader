@@ -60,7 +60,32 @@ export class LibraryView extends ItemView {
 			this.renderReactView();
 			return;
 		}
-		await this.refreshActivePreset();
+
+		// 优先用插件级缓存即时渲染，避免每次重开视图都走 loading + 全量拉取。
+		// 预填所有已缓存 preset，切换 tab 时也能直接命中本视图缓存。
+		for (const preset of Object.keys(
+			this.plugin.libraryRecordsCache,
+		) as Array<FeishuLibraryPreset>) {
+			const cards = this.plugin.getCachedLibraryCards(preset);
+			if (cards && cards.length > 0) {
+				this.cardsByPreset[preset] = cards;
+			}
+		}
+
+		const hasCached =
+			this.cardsByPreset[this.activePreset] &&
+			this.cardsByPreset[this.activePreset]!.length > 0;
+
+		if (hasCached) {
+			// 有缓存：立即渲染，再后台 delta 刷新（不显示 loading 骨架）
+			this.renderReactView();
+			if (this.plugin.settings.feishu.refresh.autoRefreshOnPresetSwitch) {
+				void this.silentRefreshActivePreset();
+			}
+		} else {
+			// 无缓存：只能走 loading + 强制拉取
+			await this.refreshActivePreset();
+		}
 	}
 
 	async onClose() {
