@@ -69,6 +69,18 @@ const en = {
 		syncHint:
 			'The sync button only helps match the setting from the "components" or "form-flow" plugin and is optional. You can change this path freely for your own use.',
 		syncTooltip: "Sync {path}",
+		refreshGroupTitle: "Refresh & cache",
+		refreshGroupDesc:
+			"Controls background silent refresh on library switch and the local cache expiry.",
+		autoRefreshOnPresetSwitch: "Silently refresh when switching library",
+		autoRefreshOnPresetSwitchDesc:
+			"When enabled, switching to a cached library renders the cache first, then runs an incremental check in the background.",
+		cacheTtlMinutes: "Records cache TTL (minutes)",
+		cacheTtlMinutesDesc:
+			"After this duration, the next access forces a full re-fetch; set 0 to never expire by time.",
+		previewCacheTtlMinutes: "Preview image cache TTL (minutes)",
+		previewCacheTtlMinutesDesc:
+			"When Feishu overwrites the same file, the preview should also refresh; set 0 to never expire by time.",
 		notices: {
 			pluginNotInstalled: "Plugin is not installed: {pluginId}",
 			pluginNotEnabled: "Plugin is not enabled: {pluginId}",
@@ -83,6 +95,13 @@ const en = {
 		},
 		actions: {
 			refreshCurrentLibrary: "Refresh current library",
+			lastSynced: "Last synced: {time}",
+		},
+		sync: {
+			justNow: "synced just now",
+			minutesAgo: "synced {count} min ago",
+			hoursAgo: "synced {count} h ago",
+			daysAgo: "synced {count} d ago",
 		},
 		emptyState: {
 			title: "No downloadable attachments in this library",

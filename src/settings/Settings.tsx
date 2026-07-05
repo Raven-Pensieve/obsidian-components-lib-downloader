@@ -306,6 +306,73 @@ const GeneralSettingsPanel: FC = () => {
 					);
 				});
 		});
+
+		new Setting(el)
+			.setName(LL.settings.refreshGroupTitle())
+			.setDesc(LL.settings.refreshGroupDesc())
+			.setHeading();
+
+		const refreshGroup = new SettingGroup(el);
+
+		refreshGroup.addSetting((setting) => {
+			setting
+				.setName(LL.settings.autoRefreshOnPresetSwitch())
+				.setDesc(LL.settings.autoRefreshOnPresetSwitchDesc())
+				.addToggle((toggle) => {
+					toggle
+						.setValue(
+							settings.feishu.refresh.autoRefreshOnPresetSwitch,
+						)
+						.onChange(async (value) => {
+							await settingsStore.updateSettingByPath(
+								"feishu.refresh.autoRefreshOnPresetSwitch",
+								value,
+							);
+						});
+				});
+		});
+
+		refreshGroup.addSetting((setting) => {
+			setting
+				.setName(LL.settings.cacheTtlMinutes())
+				.setDesc(LL.settings.cacheTtlMinutesDesc())
+				.addText((text) => {
+					text.inputEl.type = "number";
+					text.inputEl.min = "0";
+					text.setValue(
+						String(settings.feishu.refresh.cacheTtlMinutes),
+					).onChange(async (value) => {
+						const minutes = Number.parseInt(value.trim(), 10);
+						if (Number.isFinite(minutes) && minutes >= 0) {
+							await settingsStore.updateSettingByPath(
+								"feishu.refresh.cacheTtlMinutes",
+								minutes,
+							);
+						}
+					});
+				});
+		});
+
+		refreshGroup.addSetting((setting) => {
+			setting
+				.setName(LL.settings.previewCacheTtlMinutes())
+				.setDesc(LL.settings.previewCacheTtlMinutesDesc())
+				.addText((text) => {
+					text.inputEl.type = "number";
+					text.inputEl.min = "0";
+					text.setValue(
+						String(settings.feishu.refresh.previewCacheTtlMinutes),
+					).onChange(async (value) => {
+						const minutes = Number.parseInt(value.trim(), 10);
+						if (Number.isFinite(minutes) && minutes >= 0) {
+							await settingsStore.updateSettingByPath(
+								"feishu.refresh.previewCacheTtlMinutes",
+								minutes,
+							);
+						}
+					});
+				});
+		});
 	}, [settings, settingsStore]);
 
 	return <div ref={generalRef} />;

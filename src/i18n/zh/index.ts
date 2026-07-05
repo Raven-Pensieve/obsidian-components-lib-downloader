@@ -68,6 +68,18 @@ const zh = {
 		syncHint:
 			"同步按钮仅用于和「components」「form-flow」插件中的设置保持一致，并非强制，你也可以按自己的需要修改这个目录。",
 		syncTooltip: "同步 {path}",
+		refreshGroupTitle: "刷新与缓存",
+		refreshGroupDesc:
+			"控制切换库时的后台静默刷新，以及本地缓存的过期时间。",
+		autoRefreshOnPresetSwitch: "切换库时后台静默刷新",
+		autoRefreshOnPresetSwitchDesc:
+			"开启后，切换到已缓存的库时会先用缓存渲染，再在后台做增量比对。",
+		cacheTtlMinutes: "记录缓存过期时间（分钟）",
+		cacheTtlMinutesDesc:
+			"超过该时间后再次访问该库时会强制全量拉取一次；填 0 表示永不基于时间过期。",
+		previewCacheTtlMinutes: "预览图缓存过期时间（分钟）",
+		previewCacheTtlMinutesDesc:
+			"飞书覆盖上传同一文件时，预览图也应当刷新；填 0 表示永不基于时间过期。",
 		notices: {
 			pluginNotInstalled: "未安装插件：{pluginId}",
 			pluginNotEnabled: "插件未启用：{pluginId}",
@@ -82,6 +94,13 @@ const zh = {
 		},
 		actions: {
 			refreshCurrentLibrary: "刷新当前库",
+			lastSynced: "上次同步：{time}",
+		},
+		sync: {
+			justNow: "刚刚同步",
+			minutesAgo: "{count} 分钟前同步",
+			hoursAgo: "{count} 小时前同步",
+			daysAgo: "{count} 天前同步",
 		},
 		emptyState: {
 			title: "当前库暂无可下载附件",

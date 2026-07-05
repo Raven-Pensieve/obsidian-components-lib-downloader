@@ -60,6 +60,22 @@ export interface IFeishuSettings {
 	appSecret: string;
 	defaultLibraryPreset: FeishuLibraryPreset;
 	downloadPaths: LibraryDownloadPaths;
+	refresh: IFeishuRefreshSettings;
+}
+
+export interface IFeishuRefreshSettings {
+	/**
+	 * 切换 preset 时是否后台静默刷新（先渲染缓存，再后台 delta 检测）。
+	 */
+	autoRefreshOnPresetSwitch: boolean;
+	/**
+	 * 缓存 TTL（分钟）。超过此时间后下次访问会强制重新拉取。0 表示禁用 TTL。
+	 */
+	cacheTtlMinutes: number;
+	/**
+	 * 预览图 blob URL 的 TTL（分钟）。0 表示禁用 TTL。
+	 */
+	previewCacheTtlMinutes: number;
 }
 
 export interface DownloadedFileState {
@@ -86,6 +102,11 @@ export const DEFAULT_SETTINGS: IPluginSettings = {
 			components: "FeishuDownloads/components",
 			forms: "FeishuDownloads/forms",
 			formScripts: "FeishuDownloads/forms/scripts",
+		},
+		refresh: {
+			autoRefreshOnPresetSwitch: true,
+			cacheTtlMinutes: 10,
+			previewCacheTtlMinutes: 30,
 		},
 	},
 };

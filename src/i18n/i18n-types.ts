@@ -229,6 +229,38 @@ type RootTranslation = {
 		 * @param {unknown} path
 		 */
 		syncTooltip: RequiredParams<'path'>
+		/**
+		 * 刷​新​与​缓​存
+		 */
+		refreshGroupTitle: string
+		/**
+		 * 控​制​切​换​库​时​的​后​台​静​默​刷​新​，​以​及​本​地​缓​存​的​过​期​时​间​。
+		 */
+		refreshGroupDesc: string
+		/**
+		 * 切​换​库​时​后​台​静​默​刷​新
+		 */
+		autoRefreshOnPresetSwitch: string
+		/**
+		 * 开​启​后​，​切​换​到​已​缓​存​的​库​时​会​先​用​缓​存​渲​染​，​再​在​后​台​做​增​量​比​对​。
+		 */
+		autoRefreshOnPresetSwitchDesc: string
+		/**
+		 * 记​录​缓​存​过​期​时​间​（​分​钟​）
+		 */
+		cacheTtlMinutes: string
+		/**
+		 * 超​过​该​时​间​后​再​次​访​问​该​库​时​会​强​制​全​量​拉​取​一​次​；​填​ ​0​ ​表​示​永​不​基​于​时​间​过​期​。
+		 */
+		cacheTtlMinutesDesc: string
+		/**
+		 * 预​览​图​缓​存​过​期​时​间​（​分​钟​）
+		 */
+		previewCacheTtlMinutes: string
+		/**
+		 * 飞​书​覆​盖​上​传​同​一​文​件​时​，​预​览​图​也​应​当​刷​新​；​填​ ​0​ ​表​示​永​不​基​于​时​间​过​期​。
+		 */
+		previewCacheTtlMinutesDesc: string
 		notices: {
 			/**
 			 * 未​安​装​插​件​：​{​p​l​u​g​i​n​I​d​}
@@ -269,6 +301,32 @@ type RootTranslation = {
 			 * 刷​新​当​前​库
 			 */
 			refreshCurrentLibrary: string
+			/**
+			 * 上​次​同​步​：​{​t​i​m​e​}
+			 * @param {unknown} time
+			 */
+			lastSynced: RequiredParams<'time'>
+		}
+		sync: {
+			/**
+			 * 刚​刚​同​步
+			 */
+			justNow: string
+			/**
+			 * {​c​o​u​n​t​}​ ​分​钟​前​同​步
+			 * @param {unknown} count
+			 */
+			minutesAgo: RequiredParams<'count'>
+			/**
+			 * {​c​o​u​n​t​}​ ​小​时​前​同​步
+			 * @param {unknown} count
+			 */
+			hoursAgo: RequiredParams<'count'>
+			/**
+			 * {​c​o​u​n​t​}​ ​天​前​同​步
+			 * @param {unknown} count
+			 */
+			daysAgo: RequiredParams<'count'>
 		}
 		emptyState: {
 			/**
@@ -731,6 +789,38 @@ export type TranslationFunctions = {
 		 * 同步 {path}
 		 */
 		syncTooltip: (arg: { path: unknown }) => LocalizedString
+		/**
+		 * 刷新与缓存
+		 */
+		refreshGroupTitle: () => LocalizedString
+		/**
+		 * 控制切换库时的后台静默刷新，以及本地缓存的过期时间。
+		 */
+		refreshGroupDesc: () => LocalizedString
+		/**
+		 * 切换库时后台静默刷新
+		 */
+		autoRefreshOnPresetSwitch: () => LocalizedString
+		/**
+		 * 开启后，切换到已缓存的库时会先用缓存渲染，再在后台做增量比对。
+		 */
+		autoRefreshOnPresetSwitchDesc: () => LocalizedString
+		/**
+		 * 记录缓存过期时间（分钟）
+		 */
+		cacheTtlMinutes: () => LocalizedString
+		/**
+		 * 超过该时间后再次访问该库时会强制全量拉取一次；填 0 表示永不基于时间过期。
+		 */
+		cacheTtlMinutesDesc: () => LocalizedString
+		/**
+		 * 预览图缓存过期时间（分钟）
+		 */
+		previewCacheTtlMinutes: () => LocalizedString
+		/**
+		 * 飞书覆盖上传同一文件时，预览图也应当刷新；填 0 表示永不基于时间过期。
+		 */
+		previewCacheTtlMinutesDesc: () => LocalizedString
 		notices: {
 			/**
 			 * 未安装插件：{pluginId}
@@ -766,6 +856,28 @@ export type TranslationFunctions = {
 			 * 刷新当前库
 			 */
 			refreshCurrentLibrary: () => LocalizedString
+			/**
+			 * 上次同步：{time}
+			 */
+			lastSynced: (arg: { time: unknown }) => LocalizedString
+		}
+		sync: {
+			/**
+			 * 刚刚同步
+			 */
+			justNow: () => LocalizedString
+			/**
+			 * {count} 分钟前同步
+			 */
+			minutesAgo: (arg: { count: unknown }) => LocalizedString
+			/**
+			 * {count} 小时前同步
+			 */
+			hoursAgo: (arg: { count: unknown }) => LocalizedString
+			/**
+			 * {count} 天前同步
+			 */
+			daysAgo: (arg: { count: unknown }) => LocalizedString
 		}
 		emptyState: {
 			/**

@@ -27,14 +27,50 @@ import { guessMimeType } from "./utils/guessMimeType";
 import { getExistingBinaryFilePath, writeBinaryFile } from "./utils/vault";
 import { LIBRARY_VIEW_TYPE, LibraryView } from "./views/LibraryView";
 
+interface CachedRecords {
+	records: FeishuRecord[];
+	fetchedAt: number;
+	maxLastModified: number;
+}
+
+interface CachedPreviewUrl {
+	url: string;
+	createdAt: number;
+}
+
+function computeMaxLastModified(records: FeishuRecord[]): number {
+	let max = 0;
+	for (const record of records) {
+		const ts = record.last_modified_time ?? record.created_time ?? 0;
+		if (typeof ts === "number" && ts > max) {
+			max = ts;
+		}
+	}
+	// 飞书返回的是秒级时间戳，统一换算为毫秒
+	return max > 0 && max < 1e12 ? max * 1000 : max;
+}
+
+function isCacheFresh(
+	cached: CachedRecords | undefined,
+	ttlMinutes: number,
+): boolean {
+	if (!cached || cached.records.length === 0) {
+		return false;
+	}
+	if (ttlMinutes <= 0) {
+		return true;
+	}
+	return Date.now() - cached.fetchedAt < ttlMinutes * 60_000;
+}
+
 export default class CPlugin extends Plugin {
 	readonly overwriteMode: OverwriteMode = "rename";
 	settings!: IPluginSettings;
 	readonly settingsStore = new SettingsStore(this);
 	readonly authService = new FeishuAuthService();
-	attachmentPreviewUrlCache = new Map<string, string>();
+	attachmentPreviewUrlCache = new Map<string, CachedPreviewUrl>();
 	downloadedFiles: Record<string, DownloadedFileState> = {};
-	libraryRecordsCache: Partial<Record<FeishuLibraryPreset, FeishuRecord[]>> =
+	libraryRecordsCache: Partial<Record<FeishuLibraryPreset, CachedRecords>> =
 		{};
 
 	async onload() {
@@ -49,8 +85,8 @@ export default class CPlugin extends Plugin {
 	}
 
 	onunload() {
-		for (const url of this.attachmentPreviewUrlCache.values()) {
-			URL.revokeObjectURL(url);
+		for (const entry of this.attachmentPreviewUrlCache.values()) {
+			URL.revokeObjectURL(entry.url);
 		}
 		this.attachmentPreviewUrlCache.clear();
 		this.authService.clear();
@@ -223,15 +259,31 @@ export default class CPlugin extends Plugin {
 		new Notice(LL.plugin.notices.defaultLibraryRefreshed());
 	}
 
+	/**
+	 * 拉取某个 preset 的库卡片。
+	 *
+	 * - `forceRefresh=true` 时无条件全量拉取（用户手动刷新）。
+	 * - 命中 TTL 内的缓存时直接返回（含 TTL=0 时永久命中）。
+	 * - 缓存超出 TTL 时，先做一次全量拉取并比较 `maxLastModified`：
+	 *   - 与本地一致 → 仅刷新 `fetchedAt`，沿用旧的 records（避免无谓的 UI 重渲染）
+	 *   - 不一致 → 用新数据替换缓存
+	 *
+	 * `options.silentDelta=true` 时即使触发了更新也不会抛错，便于后台软刷新。
+	 */
 	async loadLibraryCards(
 		preset: FeishuLibraryPreset,
 		forceRefresh = false,
+		options: { silentDelta?: boolean } = {},
 	): Promise<FeishuLibraryCard[]> {
-		if (!forceRefresh && this.libraryRecordsCache[preset]) {
-			return buildLibraryCards(
-				preset,
-				this.libraryRecordsCache[preset] ?? [],
-			);
+		const ttlMinutes = this.settings.feishu.refresh.cacheTtlMinutes;
+		const cached = this.libraryRecordsCache[preset];
+
+		if (
+			!forceRefresh &&
+			isCacheFresh(cached, ttlMinutes) &&
+			cached !== undefined
+		) {
+			return buildLibraryCards(preset, cached.records);
 		}
 
 		const { tenantAccessToken, appToken, tableId, viewId } =
@@ -242,8 +294,115 @@ export default class CPlugin extends Plugin {
 			tableId,
 			viewId,
 		);
-		this.libraryRecordsCache[preset] = records;
+		const maxLastModified = computeMaxLastModified(records);
+
+		// delta 检测：内容未变化时仅续期，避免触发不必要的 UI 更新
+		if (
+			!forceRefresh &&
+			cached &&
+			cached.records.length === records.length &&
+			cached.maxLastModified === maxLastModified
+		) {
+			this.libraryRecordsCache[preset] = {
+				records: cached.records,
+				fetchedAt: Date.now(),
+				maxLastModified,
+			};
+			console.debug(
+				"[components-lib-downloader] Delta check: no changes, renew fetchedAt only",
+				{ preset },
+			);
+			return buildLibraryCards(preset, cached.records);
+		}
+
+		this.libraryRecordsCache[preset] = {
+			records,
+			fetchedAt: Date.now(),
+			maxLastModified,
+		};
+		// 内容已变化：清掉该 preset 下不再存在的预览图 blob
+		this.invalidatePreviewCache(preset);
+		if (options.silentDelta) {
+			try {
+				this.notifyLibraryCacheUpdated(preset);
+			} catch (error) {
+				console.warn(
+					"[components-lib-downloader] Silent delta notify failed",
+					error,
+				);
+			}
+		}
 		return buildLibraryCards(preset, records);
+	}
+
+	/**
+	 * 返回某个 preset 缓存的"上次同步时间"（毫秒时间戳），用于 UI 展示陈旧度。
+	 * 没有缓存时返回 null。
+	 */
+	getLibraryCachedAt(preset: FeishuLibraryPreset): number | null {
+		const cached = this.libraryRecordsCache[preset];
+		return cached && cached.records.length > 0 ? cached.fetchedAt : null;
+	}
+
+	private readonly libraryCacheListeners = new Set<
+		(preset: FeishuLibraryPreset) => void
+	>();
+
+	onLibraryCacheUpdated(
+		listener: (preset: FeishuLibraryPreset) => void,
+	): () => void {
+		this.libraryCacheListeners.add(listener);
+		return () => {
+			this.libraryCacheListeners.delete(listener);
+		};
+	}
+
+	private notifyLibraryCacheUpdated(preset: FeishuLibraryPreset) {
+		for (const listener of this.libraryCacheListeners) {
+			listener(preset);
+		}
+	}
+
+	/**
+	 * 失效指定 preset 的预览图缓存（例如该库的 records 刚刚发生了变化）。
+	 * 不传 preset 时清空全部。
+	 */
+	invalidatePreviewCache(preset?: FeishuLibraryPreset) {
+		if (!preset) {
+			for (const entry of this.attachmentPreviewUrlCache.values()) {
+				URL.revokeObjectURL(entry.url);
+			}
+			this.attachmentPreviewUrlCache.clear();
+			return;
+		}
+
+		const cached = this.libraryRecordsCache[preset];
+		if (!cached) {
+			return;
+		}
+		const validTokens = new Set(
+			cached.records
+				.flatMap((record) => Object.values(record.fields ?? {}))
+				.flatMap((value) => (Array.isArray(value) ? value : [value]))
+				.map((value) => {
+					if (
+						value &&
+						typeof value === "object" &&
+						"file_token" in value
+					) {
+						return (value as { file_token: string }).file_token;
+					}
+					return null;
+				})
+				.filter((token): token is string => Boolean(token)),
+		);
+
+		for (const [token, entry] of this.attachmentPreviewUrlCache) {
+			if (!validTokens.has(token)) {
+				URL.revokeObjectURL(entry.url);
+				this.attachmentPreviewUrlCache.delete(token);
+			}
+		}
 	}
 
 	async downloadLibraryAttachment(
@@ -362,11 +521,20 @@ export default class CPlugin extends Plugin {
 		preset: FeishuLibraryPreset,
 		attachment: FeishuAttachment,
 	): Promise<string | null> {
+		const ttlMinutes = this.settings.feishu.refresh.previewCacheTtlMinutes;
 		const cached = this.attachmentPreviewUrlCache.get(
 			attachment.file_token,
 		);
-		if (cached) {
-			return cached;
+		const fresh =
+			cached &&
+			(ttlMinutes <= 0 ||
+				Date.now() - cached.createdAt < ttlMinutes * 60_000);
+		if (cached && fresh) {
+			return cached.url;
+		}
+		if (cached && !fresh) {
+			URL.revokeObjectURL(cached.url);
+			this.attachmentPreviewUrlCache.delete(attachment.file_token);
 		}
 
 		try {
@@ -380,10 +548,10 @@ export default class CPlugin extends Plugin {
 				type: attachment.type || guessMimeType(attachment.name),
 			});
 			const objectUrl = URL.createObjectURL(blob);
-			this.attachmentPreviewUrlCache.set(
-				attachment.file_token,
-				objectUrl,
-			);
+			this.attachmentPreviewUrlCache.set(attachment.file_token, {
+				url: objectUrl,
+				createdAt: Date.now(),
+			});
 			return objectUrl;
 		} catch (error) {
 			console.error(
@@ -416,7 +584,8 @@ export default class CPlugin extends Plugin {
 		attachment: FeishuAttachment,
 		targetPath: string,
 	) {
-		const record = this.libraryRecordsCache[preset]?.find(
+		const cached = this.libraryRecordsCache[preset];
+		const record = cached?.records.find(
 			(item) => item.record_id === recordId,
 		);
 		if (!record) {
