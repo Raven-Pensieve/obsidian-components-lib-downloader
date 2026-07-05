@@ -1,3 +1,16 @@
+# [1.2.0](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/compare/1.1.1...1.2.0) (2026-07-05)
+
+
+### Bug Fixes
+
+* 持久化库记录缓存 ([9255e98](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/commit/9255e98812a6343febc345ced834ba0f8f66a4e1))
+* 修复切库时其他库预览图被误清理导致的重复下载 ([dcc461d](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/commit/dcc461d2513f3b1a0355a2cf4c08b81c0a33da5d))
+
+
+### Features
+
+* 修复库缓存不刷新问题，引入 TTL + delta 检测与切库静默刷新 ([7992e8b](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/commit/7992e8b8e59af54a45372b151c89a88ac9974a7e))
+
 ## [1.1.1](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/compare/1.1.0...1.1.1) (2026-06-26)
 
 
