@@ -50,6 +50,29 @@ function computeMaxLastModified(records: FeishuRecord[]): number {
 	return max > 0 && max < 1e12 ? max * 1000 : max;
 }
 
+/**
+ * 收集 records 中所有附件的 file_token 到目标 Set。
+ * 跳过非对象/数组类型的字段值，避免无谓的类型断言。
+ */
+function collectFileTokens(records: FeishuRecord[], target: Set<string>): void {
+	for (const record of records) {
+		for (const value of Object.values(record.fields ?? {})) {
+			const candidates = Array.isArray(value) ? value : [value];
+			for (const item of candidates) {
+				if (
+					item &&
+					typeof item === "object" &&
+					"file_token" in item &&
+					typeof (item as { file_token: unknown }).file_token ===
+						"string"
+				) {
+					target.add((item as { file_token: string }).file_token);
+				}
+			}
+		}
+	}
+}
+
 function isCacheFresh(
 	cached: CachedRecords | undefined,
 	ttlMinutes: number,
@@ -364,8 +387,12 @@ export default class CPlugin extends Plugin {
 	}
 
 	/**
-	 * 失效指定 preset 的预览图缓存（例如该库的 records 刚刚发生了变化）。
-	 * 不传 preset 时清空全部。
+	 * 失效预览图缓存。
+	 *
+	 * - 不传 preset：清空全部。
+	 * - 传入 preset：仅清掉"没有任何已缓存 preset 再引用"的孤儿 blob。
+	 *   注意：不能只看当前 preset 的 file_token，否则切到 B 库时会把
+	 *   A 库（仍在缓存里）的预览图全部 revoke 掉，导致切回 A 时重新下载。
 	 */
 	invalidatePreviewCache(preset?: FeishuLibraryPreset) {
 		if (!preset) {
@@ -376,26 +403,14 @@ export default class CPlugin extends Plugin {
 			return;
 		}
 
-		const cached = this.libraryRecordsCache[preset];
-		if (!cached) {
-			return;
+		// 计算所有已缓存 preset 的 file_token 并集，避免误删其他库的预览图
+		const validTokens = new Set<string>();
+		for (const cached of Object.values(this.libraryRecordsCache)) {
+			if (!cached) {
+				continue;
+			}
+			collectFileTokens(cached.records, validTokens);
 		}
-		const validTokens = new Set(
-			cached.records
-				.flatMap((record) => Object.values(record.fields ?? {}))
-				.flatMap((value) => (Array.isArray(value) ? value : [value]))
-				.map((value) => {
-					if (
-						value &&
-						typeof value === "object" &&
-						"file_token" in value
-					) {
-						return (value as { file_token: string }).file_token;
-					}
-					return null;
-				})
-				.filter((token): token is string => Boolean(token)),
-		);
 
 		for (const [token, entry] of this.attachmentPreviewUrlCache) {
 			if (!validTokens.has(token)) {
