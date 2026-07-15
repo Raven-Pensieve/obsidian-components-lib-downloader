@@ -115,6 +115,41 @@ export default class SettingsStore {
 	}
 
 	/**
+	 * 通过路径读取设置值，路径不存在时返回 undefined。
+	 * 与 updateSettingByPath/deleteSettingByPath 共用相同的路径校验规则。
+	 * @param path 设置路径，如 "feishu.refresh.cacheTtlMinutes"
+	 */
+	getSettingByPath(path: string): unknown {
+		const pathParts = path.split(".");
+
+		// 防止原型污染：验证路径中不包含危险属性
+		for (const part of pathParts) {
+			if (
+				part === "__proto__" ||
+				part === "constructor" ||
+				part === "prototype"
+			) {
+				throw new Error(
+					`Invalid setting path: ${path} - contains dangerous property`,
+				);
+			}
+		}
+
+		let current: unknown = this.#plugin.settings;
+		for (const part of pathParts) {
+			if (
+				current === null ||
+				typeof current !== "object" ||
+				!Object.prototype.hasOwnProperty.call(current, part)
+			) {
+				return undefined;
+			}
+			current = (current as Record<string, unknown>)[part];
+		}
+		return current;
+	}
+
+	/**
 	 * 通过路径更新特定设置值
 	 * @param path 设置路径
 	 * @param value 新的设置值

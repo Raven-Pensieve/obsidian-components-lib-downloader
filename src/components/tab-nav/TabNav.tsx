@@ -1,5 +1,5 @@
-import { Tabs } from "radix-ui";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import * as Tabs from "@radix-ui/react-tabs";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import "./TabNav.css";
 
 export interface TabNavItem {
@@ -17,7 +17,7 @@ interface TabNavProps {
 	className?: string;
 }
 
-export const TabNav: React.FC<TabNavProps> = ({
+const TabNavImpl: React.FC<TabNavProps> = ({
 	tabs,
 	defaultValue,
 	orientation = "horizontal",
@@ -117,3 +117,9 @@ export const TabNav: React.FC<TabNavProps> = ({
 		</Tabs.Root>
 	);
 };
+
+/**
+ * 使用 React.memo 包裹：仅当 props 引用变化时才重渲染。
+ * 调用方需保持 `tabs` 数组、`onChange` 等回调的引用稳定（useMemo/useCallback）。
+ */
+export const TabNav = memo(TabNavImpl);
