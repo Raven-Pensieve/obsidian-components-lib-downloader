@@ -153,8 +153,8 @@ The sync button beside each path can copy values from other installed and enable
 
 ### Requirements
 
-- Node.js `>= 20`
-- pnpm
+- Node.js `>= 22`
+- pnpm `>= 11`
 
 ### Install dependencies
 
