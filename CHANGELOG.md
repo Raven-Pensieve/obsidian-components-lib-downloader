@@ -1,3 +1,10 @@
+## [1.2.1](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/compare/1.2.0...1.2.1) (2026-07-16)
+
+
+### Bug Fixes
+
+* 修复 useSettingsStore 订阅层级问题 ([a87a4a7](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/commit/a87a4a7668376c55b5fcda416068a3c4cda7c359)), closes [#notifyStoreSubscribers](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/issues/notifyStoreSubscribers)
+
 # [1.2.0](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/compare/1.1.1...1.2.0) (2026-07-05)
 
 
