@@ -22,7 +22,7 @@
 	"author": "RavenHogWarts",
 	"license": "GPL-3.0",
 	"engines": {
-		"node": ">=20.x"
+		"node": ">=22.x"
 	},
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
