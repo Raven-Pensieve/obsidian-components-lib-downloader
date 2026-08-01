@@ -56,16 +56,8 @@ const en = {
 		},
 		appIdPlaceholder: "cli_xxx",
 		appSecretPlaceholder: "secret",
-		componentsOfficialPathPlaceholder:
-			"FeishuDownloads/components-official",
-		xdbjsPathPlaceholder: "FeishuDownloads/xdbjs",
-		componentsPathPlaceholder: "FeishuDownloads/components",
-		formsPathPlaceholder: "FeishuDownloads/forms",
-		formScriptsPathPlaceholder: "FeishuDownloads/forms/scripts",
-		xdbjsDownloadPath: "{label} download path",
-		componentsDownloadPath: "{label} download path",
-		formsCformDownloadPath: "{label} cform download path",
-		formsJsDownloadPath: "{label} JS download path",
+		presetDownloadPath: "{label} download path",
+		presetDownloadPathWithSuffix: "{label} {suffix} download path",
 		syncHint:
 			'The sync button only helps match the setting from the "components" or "form-flow" plugin and is optional. You can change this path freely for your own use.',
 		syncTooltip: "Sync {path}",

@@ -14,8 +14,8 @@ import {
 } from "./types/feishu";
 import {
 	DownloadedFileState,
-	FEISHU_LIBRARY_PRESETS,
 	FeishuLibraryPreset,
+	getPresetConfig,
 	IPluginSettings,
 	OverwriteMode,
 } from "./types/types";
@@ -217,19 +217,29 @@ export default class CPlugin extends Plugin {
 	}
 
 	getDownloadPath(preset: FeishuLibraryPreset, fileName?: string) {
-		if (preset === "forms") {
-			return this.getFormsDownloadPath(fileName);
+		const secondary = getPresetConfig(preset).secondaryDownload;
+		if (secondary && fileName) {
+			const normalizedName = fileName.trim().toLowerCase();
+			if (
+				secondary.extensions.some((extension) =>
+					normalizedName.endsWith(extension),
+				)
+			) {
+				return this.settings.feishu.downloadPaths[secondary.pathKey];
+			}
 		}
 
 		return this.settings.feishu.downloadPaths[preset];
 	}
 
 	getDownloadPathDisplay(preset: FeishuLibraryPreset) {
-		if (preset !== "forms") {
-			return this.getDownloadPath(preset);
+		const paths = this.settings.feishu.downloadPaths;
+		const secondary = getPresetConfig(preset).secondaryDownload;
+		if (!secondary) {
+			return paths[preset];
 		}
 
-		return `${this.settings.feishu.downloadPaths.forms} | ${this.settings.feishu.downloadPaths.formScripts}`;
+		return `${paths[preset]} | ${paths[secondary.pathKey]}`;
 	}
 
 	async updateDownloadPath(preset: FeishuLibraryPreset, nextPath: string) {
@@ -241,19 +251,19 @@ export default class CPlugin extends Plugin {
 
 	async promptDownloadPathUpdate(preset: FeishuLibraryPreset) {
 		const label = getPresetLabel(preset);
+		const secondary = getPresetConfig(preset).secondaryDownload;
 		const updated = await new DownloadPathModal({
 			plugin: this,
 			preset,
 			initialPath: this.getPrimaryDownloadPath(preset),
-			secondaryPath:
-				preset === "forms"
-					? this.settings.feishu.downloadPaths.formScripts
-					: undefined,
+			secondaryPath: secondary
+				? this.settings.feishu.downloadPaths[secondary.pathKey]
+				: undefined,
 			onSubmit: async ({ primaryPath, secondaryPath }) => {
 				await this.updateDownloadPath(preset, primaryPath);
-				if (preset === "forms" && secondaryPath) {
+				if (secondary && secondaryPath) {
 					await this.settingsStore.updateSettingByPath(
-						"feishu.downloadPaths.formScripts",
+						`feishu.downloadPaths.${secondary.pathKey}`,
 						secondaryPath,
 					);
 				}
@@ -309,7 +319,7 @@ export default class CPlugin extends Plugin {
 	}
 
 	private async resolveFeishuContext(preset: FeishuLibraryPreset) {
-		const presetConfig = FEISHU_LIBRARY_PRESETS[preset];
+		const presetConfig = getPresetConfig(preset);
 		const tenantAccessToken = await this.authService.getTenantAccessToken(
 			this.settings,
 		);
@@ -627,18 +637,7 @@ export default class CPlugin extends Plugin {
 	}
 
 	private getPrimaryDownloadPath(preset: FeishuLibraryPreset) {
-		return preset === "forms"
-			? this.settings.feishu.downloadPaths.forms
-			: this.settings.feishu.downloadPaths[preset];
-	}
-
-	private getFormsDownloadPath(fileName?: string) {
-		const normalizedName = fileName?.trim().toLowerCase() ?? "";
-		if (normalizedName.endsWith(".js")) {
-			return this.settings.feishu.downloadPaths.formScripts;
-		}
-
-		return this.settings.feishu.downloadPaths.forms;
+		return this.settings.feishu.downloadPaths[preset];
 	}
 
 	async getAttachmentPreviewUrl(

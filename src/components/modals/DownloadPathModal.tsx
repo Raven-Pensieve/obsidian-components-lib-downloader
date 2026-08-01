@@ -1,6 +1,6 @@
 import { LL } from "@src/i18n/i18n";
 import { getPresetLabel } from "@src/i18n/preset";
-import { FeishuLibraryPreset } from "@src/types/types";
+import { FeishuLibraryPreset, getPresetConfig } from "@src/types/types";
 import { Modal, Notice, Plugin, Setting, normalizePath } from "obsidian";
 
 export type DownloadPathModalOptions = {
@@ -46,6 +46,7 @@ export class DownloadPathModal extends Modal {
 
 	onOpen() {
 		const presetLabel = getPresetLabel(this.preset);
+		const presetConfig = getPresetConfig(this.preset);
 		this.titleEl.setText(
 			LL.modals.downloadPath.title({ label: presetLabel }),
 		);
@@ -59,7 +60,7 @@ export class DownloadPathModal extends Modal {
 			.setName(LL.modals.downloadPath.primaryName())
 			.setDesc(LL.modals.downloadPath.primaryDesc())
 			.addText((text) => {
-				text.setPlaceholder(getPrimaryPathPlaceholder(this.preset))
+				text.setPlaceholder(presetConfig.defaultDownloadPath)
 					.setValue(this.initialPath)
 					.onChange((value) => {
 						this.inputValue = value;
@@ -72,7 +73,9 @@ export class DownloadPathModal extends Modal {
 				.setName(LL.modals.downloadPath.secondaryName())
 				.setDesc(LL.modals.downloadPath.secondaryDesc())
 				.addText((text) => {
-					text.setPlaceholder("FeishuDownloads/forms/scripts")
+					text.setPlaceholder(
+						presetConfig.secondaryDownload?.defaultPath ?? "",
+					)
 						.setValue(this.secondaryPath ?? "")
 						.onChange((value) => {
 							this.secondaryInputValue = value;
@@ -132,19 +135,5 @@ export class DownloadPathModal extends Modal {
 		this.settled = true;
 		this.resolveResult?.(updated);
 		this.close();
-	}
-}
-
-function getPrimaryPathPlaceholder(preset: FeishuLibraryPreset) {
-	switch (preset) {
-		case "componentsOfficial":
-			return "FeishuDownloads/components-official";
-		case "xdbjs":
-			return "FeishuDownloads/xdbjs";
-		case "forms":
-			return "FeishuDownloads/forms";
-		case "components":
-		default:
-			return "FeishuDownloads/components";
 	}
 }
