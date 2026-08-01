@@ -611,14 +611,43 @@ function LibraryCard(props: {
 	);
 	const [previewIndex, setPreviewIndex] = useState(0);
 	const [previewUrls, setPreviewUrls] = useState<string[]>([]);
+	const cardRef = useRef<HTMLElement | null>(null);
+	const [isInViewport, setIsInViewport] = useState(false);
+
+	// 进入视口(含 300px 预取余量)后才开始拉预览图,触发一次后停止观察
+	useEffect(() => {
+		const element = cardRef.current;
+		if (!element) {
+			return;
+		}
+
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((entry) => entry.isIntersecting)) {
+					setIsInViewport(true);
+					observer.disconnect();
+				}
+			},
+			{ rootMargin: "300px 0px" },
+		);
+		observer.observe(element);
+
+		return () => {
+			observer.disconnect();
+		};
+	}, []);
 
 	useEffect(() => {
-		let disposed = false;
 		if (previewAttachments.length === 0) {
 			setPreviewUrls((current) => (current.length === 0 ? current : []));
 			return;
 		}
 
+		if (!isInViewport) {
+			return;
+		}
+
+		let disposed = false;
 		void Promise.all(
 			previewAttachments.map((attachment) =>
 				props.plugin.getAttachmentPreviewUrl(props.preset, attachment),
@@ -639,7 +668,7 @@ function LibraryCard(props: {
 		return () => {
 			disposed = true;
 		};
-	}, [previewAttachments, props.plugin, props.preset]);
+	}, [isInViewport, previewAttachments, props.plugin, props.preset]);
 
 	useEffect(() => {
 		setPreviewIndex(0);
@@ -659,7 +688,7 @@ function LibraryCard(props: {
 	const activePreviewUrl = previewUrls[previewIndex] ?? null;
 
 	return (
-		<article className="cld-library-card">
+		<article ref={cardRef} className="cld-library-card">
 			<div className="cld-card-cover">
 				{activePreviewUrl ? (
 					<button
