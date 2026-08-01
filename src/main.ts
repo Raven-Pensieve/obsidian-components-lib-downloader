@@ -143,6 +143,11 @@ export default class CPlugin extends Plugin {
 	>();
 	/** 每张表的「修改时间」字段名缓存,null 表示该表没有此类字段 */
 	private readonly modifiedTimeFieldCache = new Map<string, string | null>();
+	/** buildLibraryCards 的引用相等缓存:records 未变时复用上次的卡片数组 */
+	private readonly libraryCardsCache = new Map<
+		FeishuLibraryPreset,
+		{ records: FeishuRecord[]; cards: FeishuLibraryCard[] }
+	>();
 
 	private get cacheFilePath(): string {
 		return `${this.manifest.dir ?? "."}/cache.json`;
@@ -510,7 +515,7 @@ export default class CPlugin extends Plugin {
 			isCacheFresh(cached, ttlMinutes) &&
 			cached !== undefined
 		) {
-			return buildLibraryCards(preset, cached.records);
+			return this.getOrBuildLibraryCards(preset, cached.records);
 		}
 
 		if (!forceRefresh && cached && cached.records.length > 0) {
@@ -544,7 +549,7 @@ export default class CPlugin extends Plugin {
 				"[components-lib-downloader] Delta check: no changes, renew fetchedAt only",
 				{ preset },
 			);
-			return buildLibraryCards(preset, cached.records);
+			return this.getOrBuildLibraryCards(preset, cached.records);
 		}
 
 		this.libraryRecordsCache[preset] = {
@@ -565,7 +570,7 @@ export default class CPlugin extends Plugin {
 				);
 			}
 		}
-		return buildLibraryCards(preset, records);
+		return this.getOrBuildLibraryCards(preset, records);
 	}
 
 	/**
@@ -639,7 +644,7 @@ export default class CPlugin extends Plugin {
 					"[components-lib-downloader] Incremental check: no changes",
 					{ preset },
 				);
-				return buildLibraryCards(preset, cached.records);
+				return this.getOrBuildLibraryCards(preset, cached.records);
 			}
 
 			const changedById = new Map<string, FeishuRecord>(
@@ -678,7 +683,7 @@ export default class CPlugin extends Plugin {
 					added: newRecords.length,
 				},
 			);
-			return buildLibraryCards(preset, merged);
+			return this.getOrBuildLibraryCards(preset, merged);
 		} catch (error) {
 			console.warn(
 				"[components-lib-downloader] Incremental refresh failed, falling back to full fetch",
@@ -722,6 +727,26 @@ export default class CPlugin extends Plugin {
 	}
 
 	/**
+	 * 按 records 数组的引用相等复用卡片构建结果。
+	 * 缓存续期路径(TTL 命中、delta 无变化)会原样保留 records 引用,
+	 * 此时直接返回上次的卡片数组,免去重复的 map/正则计算;
+	 * records 被替换(全量刷新/增量合并)后引用变化,自动重建。
+	 * 返回的数组引用同样稳定,上层可用 === 做快速相等判断。
+	 */
+	private getOrBuildLibraryCards(
+		preset: FeishuLibraryPreset,
+		records: FeishuRecord[],
+	): FeishuLibraryCard[] {
+		const cached = this.libraryCardsCache.get(preset);
+		if (cached && cached.records === records) {
+			return cached.cards;
+		}
+		const cards = buildLibraryCards(preset, records);
+		this.libraryCardsCache.set(preset, { records, cards });
+		return cards;
+	}
+
+	/**
 	 * 同步地从内存缓存构建卡片，**不触发任何网络请求**。
 	 * 用于视图（重新）打开时立即渲染，避免每次重开都看到 loading 骨架。
 	 * 没有缓存时返回 null。
@@ -733,7 +758,7 @@ export default class CPlugin extends Plugin {
 		if (!cached || cached.records.length === 0) {
 			return null;
 		}
-		return buildLibraryCards(preset, cached.records);
+		return this.getOrBuildLibraryCards(preset, cached.records);
 	}
 
 	private readonly libraryCacheListeners = new Set<
