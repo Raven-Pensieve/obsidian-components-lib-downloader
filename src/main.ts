@@ -11,6 +11,7 @@ import {
 	FeishuAttachment,
 	FeishuLibraryCard,
 	FeishuRecord,
+	FeishuResolvedTarget,
 } from "./types/feishu";
 import {
 	DownloadedFileState,
@@ -24,6 +25,7 @@ import { buildLibraryCards, searchAllRecords } from "./utils/feishu/bitable";
 import { downloadAttachment } from "./utils/feishu/download";
 import { resolveBitableTarget } from "./utils/feishu/wiki";
 import { guessMimeType } from "./utils/guessMimeType";
+import { Semaphore } from "./utils/semaphore";
 import { getExistingBinaryFilePath, writeBinaryFile } from "./utils/vault";
 import { LIBRARY_VIEW_TYPE, LibraryView } from "./views/LibraryView";
 
@@ -45,6 +47,10 @@ interface PersistedCache {
 
 const CACHE_FILE_VERSION = 1;
 const PERSIST_DEBOUNCE_MS = 2000;
+/** 预览图网络下载的最大并发数 */
+const PREVIEW_DOWNLOAD_CONCURRENCY = 4;
+/** 磁盘预览缓存的总大小上限(超出后按 mtime 从旧到新淘汰) */
+const PREVIEW_DISK_CACHE_MAX_BYTES = 50 * 1024 * 1024;
 
 function isPersistedCache(value: unknown): value is PersistedCache {
 	if (!value || typeof value !== "object") {
@@ -112,14 +118,41 @@ export default class CPlugin extends Plugin {
 	libraryRecordsCache: Partial<Record<FeishuLibraryPreset, CachedRecords>> =
 		{};
 	private cachePersistTimer?: number;
+	private readonly previewDownloadSemaphore = new Semaphore(
+		PREVIEW_DOWNLOAD_CONCURRENCY,
+	);
+	/** 同一 file_token 的并发预览请求去重 */
+	private readonly pendingPreviewUrls = new Map<
+		string,
+		Promise<string | null>
+	>();
+	/** wiki get_node 结果缓存(appToken 按 wikiUrl 记忆)与在途去重 */
+	private readonly resolvedTargetCache = new Map<
+		string,
+		FeishuResolvedTarget
+	>();
+	private readonly pendingTargetResolves = new Map<
+		string,
+		Promise<FeishuResolvedTarget>
+	>();
 
 	private get cacheFilePath(): string {
 		return `${this.manifest.dir ?? "."}/cache.json`;
 	}
 
+	private get previewCacheDir(): string {
+		return `${this.manifest.dir ?? "."}/previews`;
+	}
+
+	private previewFilePath(fileToken: string): string {
+		// file_token 为字母数字短串,可直接作为文件名
+		return `${this.previewCacheDir}/${fileToken}`;
+	}
+
 	async onload() {
 		await this.settingsStore.loadSettings();
 		await this.loadPersistedCache();
+		void this.prunePreviewDiskCache();
 
 		this.registerLeafViews();
 
@@ -318,15 +351,23 @@ export default class CPlugin extends Plugin {
 		});
 	}
 
+	/**
+	 * 解析某个 preset 的请求上下文。
+	 * wiki get_node 的结果按 wikiUrl 缓存并对并发调用去重——
+	 * 预览图批量加载时不再为每张图重复请求一次 get_node。
+	 */
 	private async resolveFeishuContext(preset: FeishuLibraryPreset) {
 		const presetConfig = getPresetConfig(preset);
 		const tenantAccessToken = await this.authService.getTenantAccessToken(
 			this.settings,
 		);
-		const resolved = await resolveBitableTarget(
-			presetConfig.wikiUrl,
-			tenantAccessToken,
-		);
+		const cached = this.resolvedTargetCache.get(presetConfig.wikiUrl);
+		const resolved =
+			cached ??
+			(await this.resolveTargetDeduped(
+				presetConfig.wikiUrl,
+				tenantAccessToken,
+			));
 
 		const tableId = resolved.tableId;
 		if (!tableId) {
@@ -338,7 +379,64 @@ export default class CPlugin extends Plugin {
 			appToken: resolved.appToken,
 			tableId,
 			viewId: resolved.viewId,
+			resolvedFromCache: cached !== undefined,
 		};
+	}
+
+	private resolveTargetDeduped(
+		wikiUrl: string,
+		tenantAccessToken: string,
+	): Promise<FeishuResolvedTarget> {
+		let pending = this.pendingTargetResolves.get(wikiUrl);
+		if (!pending) {
+			pending = resolveBitableTarget(wikiUrl, tenantAccessToken)
+				.then((resolved) => {
+					this.resolvedTargetCache.set(wikiUrl, resolved);
+					return resolved;
+				})
+				.finally(() => {
+					this.pendingTargetResolves.delete(wikiUrl);
+				});
+			this.pendingTargetResolves.set(wikiUrl, pending);
+		}
+		return pending;
+	}
+
+	private invalidateResolvedTarget(preset: FeishuLibraryPreset) {
+		this.resolvedTargetCache.delete(getPresetConfig(preset).wikiUrl);
+	}
+
+	/**
+	 * 拉取 records;若首次尝试用的是缓存的 appToken 且失败,
+	 * 强制重新 resolve 后重试一次,避免缓存失效导致持续报错。
+	 */
+	private async searchRecordsWithTargetRetry(
+		preset: FeishuLibraryPreset,
+	): Promise<FeishuRecord[]> {
+		const context = await this.resolveFeishuContext(preset);
+		try {
+			return await searchAllRecords(
+				context.tenantAccessToken,
+				context.appToken,
+				context.tableId,
+				context.viewId,
+			);
+		} catch (error) {
+			if (
+				!(error instanceof FeishuApiError) ||
+				!context.resolvedFromCache
+			) {
+				throw error;
+			}
+			this.invalidateResolvedTarget(preset);
+			const fresh = await this.resolveFeishuContext(preset);
+			return await searchAllRecords(
+				fresh.tenantAccessToken,
+				fresh.appToken,
+				fresh.tableId,
+				fresh.viewId,
+			);
+		}
 	}
 
 	async activateLibraryView() {
@@ -356,14 +454,7 @@ export default class CPlugin extends Plugin {
 	private async testConnection() {
 		try {
 			const preset = this.defaultLibraryPreset;
-			const { tenantAccessToken, appToken, tableId, viewId } =
-				await this.resolveFeishuContext(preset);
-			const records = await searchAllRecords(
-				tenantAccessToken,
-				appToken,
-				tableId,
-				viewId,
-			);
+			const records = await this.searchRecordsWithTargetRetry(preset);
 			console.info(
 				"[components-lib-downloader] Connection test success",
 				{
@@ -411,14 +502,7 @@ export default class CPlugin extends Plugin {
 			return buildLibraryCards(preset, cached.records);
 		}
 
-		const { tenantAccessToken, appToken, tableId, viewId } =
-			await this.resolveFeishuContext(preset);
-		const records = await searchAllRecords(
-			tenantAccessToken,
-			appToken,
-			tableId,
-			viewId,
-		);
+		const records = await this.searchRecordsWithTargetRetry(preset);
 		const maxLastModified = computeMaxLastModified(records);
 
 		// delta 检测：内容未变化时仅续期，避免触发不必要的 UI 更新
@@ -537,6 +621,9 @@ export default class CPlugin extends Plugin {
 				this.attachmentPreviewUrlCache.delete(token);
 			}
 		}
+
+		// 磁盘上的孤儿预览文件同样清理(异步执行,不阻塞刷新流程)
+		void this.removeOrphanPreviewFiles(validTokens);
 	}
 
 	async downloadLibraryAttachment(
@@ -640,48 +727,214 @@ export default class CPlugin extends Plugin {
 		return this.settings.feishu.downloadPaths[preset];
 	}
 
+	/**
+	 * 获取附件预览图的 blob URL。
+	 *
+	 * 加载顺序:内存 blob 缓存 → 磁盘缓存(previews/<file_token>)→ 网络下载。
+	 * - 同一 file_token 的并发请求去重,只发一次;
+	 * - 网络下载经全局信号量限流,避免打开视图瞬间的大量并发请求;
+	 * - 下载成功后落盘,重启后可直接从磁盘恢复,不再重新下载;
+	 * - 内存 TTL 过期时先取新图,成功后才替换并回收旧 blob,展示中的图片不会闪断。
+	 *
+	 * 磁盘副本不受 previewCacheTtlMinutes 约束:飞书 bitable 附件被替换时
+	 * file_token 会变化,旧 token 的磁盘文件由 records delta 触发的
+	 * removeOrphanPreviewFiles 清理,TTL 只负责内存 blob 的重建节奏。
+	 */
 	async getAttachmentPreviewUrl(
 		preset: FeishuLibraryPreset,
 		attachment: FeishuAttachment,
 	): Promise<string | null> {
-		const ttlMinutes = this.settings.feishu.refresh.previewCacheTtlMinutes;
 		const cached = this.attachmentPreviewUrlCache.get(
 			attachment.file_token,
 		);
-		const fresh =
-			cached &&
-			(ttlMinutes <= 0 ||
-				Date.now() - cached.createdAt < ttlMinutes * 60_000);
-		if (cached && fresh) {
+		if (cached && this.isPreviewFresh(cached.createdAt)) {
 			return cached.url;
 		}
-		if (cached && !fresh) {
-			URL.revokeObjectURL(cached.url);
-			this.attachmentPreviewUrlCache.delete(attachment.file_token);
+
+		const pending = this.pendingPreviewUrls.get(attachment.file_token);
+		if (pending) {
+			return pending;
 		}
 
+		const request = this.buildAttachmentPreviewUrl(
+			preset,
+			attachment,
+			cached,
+		).finally(() => {
+			this.pendingPreviewUrls.delete(attachment.file_token);
+		});
+		this.pendingPreviewUrls.set(attachment.file_token, request);
+		return request;
+	}
+
+	private isPreviewFresh(createdAt: number): boolean {
+		const ttlMinutes = this.settings.feishu.refresh.previewCacheTtlMinutes;
+		return ttlMinutes <= 0 || Date.now() - createdAt < ttlMinutes * 60_000;
+	}
+
+	private async buildAttachmentPreviewUrl(
+		preset: FeishuLibraryPreset,
+		attachment: FeishuAttachment,
+		staleEntry: CachedPreviewUrl | undefined,
+	): Promise<string | null> {
+		const binary =
+			(await this.readPreviewFromDisk(attachment.file_token)) ??
+			(await this.downloadPreviewBinary(preset, attachment));
+		if (!binary) {
+			// 拿不到新图时退回旧图(若有),避免已展示的封面消失
+			return staleEntry?.url ?? null;
+		}
+
+		const blob = new Blob([Uint8Array.from(binary)], {
+			type: attachment.type || guessMimeType(attachment.name),
+		});
+		const objectUrl = URL.createObjectURL(blob);
+		if (staleEntry) {
+			URL.revokeObjectURL(staleEntry.url);
+		}
+		this.attachmentPreviewUrlCache.set(attachment.file_token, {
+			url: objectUrl,
+			createdAt: Date.now(),
+		});
+		return objectUrl;
+	}
+
+	private async readPreviewFromDisk(
+		fileToken: string,
+	): Promise<Uint8Array | null> {
 		try {
-			const { tenantAccessToken } =
-				await this.resolveFeishuContext(preset);
-			const binary = await downloadAttachment(
-				tenantAccessToken,
-				attachment,
+			const adapter = this.app.vault.adapter;
+			const path = this.previewFilePath(fileToken);
+			const stat = await adapter.stat(path);
+			if (stat?.type !== "file") {
+				return null;
+			}
+			return new Uint8Array(await adapter.readBinary(path));
+		} catch (error) {
+			console.warn(
+				"[components-lib-downloader] Failed to read preview from disk",
+				{ fileToken, error },
 			);
-			const blob = new Blob([Uint8Array.from(binary)], {
-				type: attachment.type || guessMimeType(attachment.name),
+			return null;
+		}
+	}
+
+	private async downloadPreviewBinary(
+		preset: FeishuLibraryPreset,
+		attachment: FeishuAttachment,
+	): Promise<Uint8Array | null> {
+		try {
+			return await this.previewDownloadSemaphore.run(async () => {
+				const { tenantAccessToken } =
+					await this.resolveFeishuContext(preset);
+				const binary = await downloadAttachment(
+					tenantAccessToken,
+					attachment,
+				);
+				await this.writePreviewToDisk(attachment.file_token, binary);
+				return binary;
 			});
-			const objectUrl = URL.createObjectURL(blob);
-			this.attachmentPreviewUrlCache.set(attachment.file_token, {
-				url: objectUrl,
-				createdAt: Date.now(),
-			});
-			return objectUrl;
 		} catch (error) {
 			console.error(
 				"[components-lib-downloader] Failed to build preview url",
 				{ preset, attachment, error },
 			);
 			return null;
+		}
+	}
+
+	private async writePreviewToDisk(fileToken: string, binary: Uint8Array) {
+		try {
+			const adapter = this.app.vault.adapter;
+			if (!(await adapter.exists(this.previewCacheDir))) {
+				await adapter.mkdir(this.previewCacheDir);
+			}
+			const buffer = binary.buffer.slice(
+				binary.byteOffset,
+				binary.byteOffset + binary.byteLength,
+			) as ArrayBuffer;
+			await adapter.writeBinary(this.previewFilePath(fileToken), buffer);
+		} catch (error) {
+			// 写盘失败只影响下次启动的加载速度,不影响本次展示
+			console.warn(
+				"[components-lib-downloader] Failed to persist preview to disk",
+				{ fileToken, error },
+			);
+		}
+	}
+
+	/**
+	 * 启动时按总大小上限清理磁盘预览缓存(按 mtime 从旧到新淘汰)。
+	 */
+	private async prunePreviewDiskCache() {
+		try {
+			const adapter = this.app.vault.adapter;
+			if (!(await adapter.exists(this.previewCacheDir))) {
+				return;
+			}
+			const listing = await adapter.list(this.previewCacheDir);
+			const entries: Array<{
+				path: string;
+				mtime: number;
+				size: number;
+			}> = [];
+			for (const filePath of listing.files) {
+				const stat = await adapter.stat(filePath);
+				if (stat?.type === "file") {
+					entries.push({
+						path: filePath,
+						mtime: stat.mtime,
+						size: stat.size,
+					});
+				}
+			}
+
+			let totalBytes = entries.reduce((sum, item) => sum + item.size, 0);
+			if (totalBytes <= PREVIEW_DISK_CACHE_MAX_BYTES) {
+				return;
+			}
+
+			entries.sort((left, right) => left.mtime - right.mtime);
+			for (const entry of entries) {
+				if (totalBytes <= PREVIEW_DISK_CACHE_MAX_BYTES) {
+					break;
+				}
+				await adapter.remove(entry.path);
+				totalBytes -= entry.size;
+			}
+			console.info(
+				"[components-lib-downloader] Pruned preview disk cache",
+				{ totalBytes },
+			);
+		} catch (error) {
+			console.warn(
+				"[components-lib-downloader] Failed to prune preview disk cache",
+				error,
+			);
+		}
+	}
+
+	/**
+	 * 删除所有已缓存 preset 都不再引用的磁盘预览文件。
+	 */
+	private async removeOrphanPreviewFiles(validTokens: Set<string>) {
+		try {
+			const adapter = this.app.vault.adapter;
+			if (!(await adapter.exists(this.previewCacheDir))) {
+				return;
+			}
+			const listing = await adapter.list(this.previewCacheDir);
+			for (const filePath of listing.files) {
+				const token = filePath.split("/").pop() ?? "";
+				if (token && !validTokens.has(token)) {
+					await adapter.remove(filePath);
+				}
+			}
+		} catch (error) {
+			console.warn(
+				"[components-lib-downloader] Failed to clean orphan previews",
+				error,
+			);
 		}
 	}
 
