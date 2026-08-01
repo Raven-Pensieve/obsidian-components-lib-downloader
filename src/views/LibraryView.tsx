@@ -3,7 +3,15 @@ import { LL } from "@src/i18n/i18n";
 import { getPresetLabel } from "@src/i18n/preset";
 import CPlugin from "@src/main";
 import { FeishuAttachment, FeishuLibraryCard } from "@src/types/feishu";
-import { FEISHU_LIBRARY_PRESETS, FeishuLibraryPreset } from "@src/types/types";
+import {
+	DEFAULT_AUTHOR_FIELD_PATTERN,
+	DEFAULT_DATE_FIELD_PATTERN,
+	DEFAULT_PREVIEW_GROUP_PATTERN,
+	FeishuLibraryPreset,
+	FeishuLibraryPresetIcon,
+	getPresetConfig,
+	listPresetEntries,
+} from "@src/types/types";
 import {
 	ChevronLeft,
 	ChevronRight,
@@ -16,6 +24,7 @@ import {
 	ImageIcon,
 	Library,
 	Link2,
+	LucideIcon,
 	Package,
 	PenSquare,
 	Shapes,
@@ -212,7 +221,7 @@ type LibraryViewAppProps = {
 type CardSortMode = "updated-desc" | "updated-asc" | "title-asc" | "title-desc";
 
 function LibraryViewApp(props: LibraryViewAppProps) {
-	const presetInfo = FEISHU_LIBRARY_PRESETS[props.activePreset];
+	const presetInfo = getPresetConfig(props.activePreset);
 	const presetLabel = getPresetLabel(props.activePreset);
 	const hasCredentials = hasFeishuCredentials(props.plugin);
 	const [sortMode, setSortMode] = useState<CardSortMode>("updated-desc");
@@ -326,14 +335,7 @@ function LibraryViewApp(props: LibraryViewAppProps) {
 
 			<section className="cld-hero-actions">
 				<div className="cld-tabbar">
-					{(
-						Object.entries(FEISHU_LIBRARY_PRESETS) as Array<
-							[
-								FeishuLibraryPreset,
-								(typeof FEISHU_LIBRARY_PRESETS)[FeishuLibraryPreset],
-							]
-						>
-					).map(([presetKey, preset]) => (
+					{listPresetEntries().map(([presetKey]) => (
 						<button
 							key={presetKey}
 							type="button"
@@ -605,7 +607,7 @@ function LibraryCard(props: {
 	const previewAttachment = previewAttachments[0];
 	const visibleFields = getVisibleFields(props.card, props.preset);
 	const downloadableGroups = props.card.attachmentGroups.filter(
-		(group) => !isPreviewGroup(group),
+		(group) => !isPreviewGroup(props.preset, group),
 	);
 	const [previewIndex, setPreviewIndex] = useState(0);
 	const [previewUrls, setPreviewUrls] = useState<string[]>([]);
@@ -752,7 +754,11 @@ function LibraryCard(props: {
 								{field.key}
 							</span>
 							<span className="cld-card-field-value">
-								{formatFieldValue(field.key, field.value)}
+								{formatFieldValue(
+									props.preset,
+									field.key,
+									field.value,
+								)}
 							</span>
 						</div>
 					))}
@@ -807,7 +813,9 @@ function LibraryCard(props: {
 }
 
 function getPreviewAttachments(card: FeishuLibraryCard) {
-	const previewGroup = card.attachmentGroups.find(isPreviewGroup);
+	const previewGroup = card.attachmentGroups.find((group) =>
+		isPreviewGroup(card.libraryPreset, group),
+	);
 	if (previewGroup?.attachments.length) {
 		return previewGroup.attachments.filter(isImageAttachment);
 	}
@@ -844,7 +852,7 @@ function getVisibleFields(
 	card: FeishuLibraryCard,
 	preset: FeishuLibraryPreset,
 ) {
-	const configuredKeys = FEISHU_LIBRARY_PRESETS[preset].visibleFieldKeys;
+	const configuredKeys = getPresetConfig(preset).visibleFieldKeys;
 	const configuredFields = configuredKeys
 		.map((key) =>
 			card.textFields.find(
@@ -860,8 +868,11 @@ function getVisibleFields(
 }
 
 function getAuthorNames(card: FeishuLibraryCard) {
+	const authorPattern =
+		getPresetConfig(card.libraryPreset).authorFieldPattern ??
+		DEFAULT_AUTHOR_FIELD_PATTERN;
 	const authorField = card.textFields.find((field) =>
-		isAuthorFieldKey(field.key),
+		authorPattern.test(field.key),
 	);
 	if (!authorField) {
 		return [];
@@ -871,10 +882,6 @@ function getAuthorNames(card: FeishuLibraryCard) {
 		.split(/[、,，;/；|\s]+/)
 		.map((name) => name.trim())
 		.filter(Boolean);
-}
-
-function isAuthorFieldKey(value: string) {
-	return /(作者|author)/i.test(value);
 }
 
 function normalizeFieldKey(value: string) {
@@ -947,23 +954,26 @@ function getCardSortTime(card: FeishuLibraryCard) {
 	return parsed ?? Number.MIN_SAFE_INTEGER;
 }
 
-function getPreferredDateField(card: FeishuLibraryCard) {
+function getDateFieldPattern(preset: FeishuLibraryPreset) {
 	return (
-		card.textFields.find((field) =>
-			/(更新时间|更新日期|更新时间戳|更新|日期|时间|created|updated|modified|date|time)/i.test(
-				field.key,
-			),
-		) ??
+		getPresetConfig(preset).dateFieldPattern ?? DEFAULT_DATE_FIELD_PATTERN
+	);
+}
+
+function getPreferredDateField(card: FeishuLibraryCard) {
+	const datePattern = getDateFieldPattern(card.libraryPreset);
+	return (
+		card.textFields.find((field) => datePattern.test(field.key)) ??
 		card.textFields.find((field) => parseDateValue(field.value) !== null)
 	);
 }
 
-function formatFieldValue(fieldKey: string, value: string) {
-	if (
-		/(更新时间|更新日期|更新时间戳|更新|日期|时间|created|updated|modified|date|time)/i.test(
-			fieldKey,
-		)
-	) {
+function formatFieldValue(
+	preset: FeishuLibraryPreset,
+	fieldKey: string,
+	value: string,
+) {
+	if (getDateFieldPattern(preset).test(fieldKey)) {
 		const parsed = parseDateValue(value);
 		if (parsed !== null) {
 			return formatDateTime(parsed);
@@ -1003,25 +1013,30 @@ function formatDateTime(timestamp: number) {
 	}).format(new Date(timestamp));
 }
 
-function isPreviewGroup(group: FeishuLibraryCard["attachmentGroups"][number]) {
-	return /图片展示|图片|image/i.test(group.fieldName);
+function isPreviewGroup(
+	preset: FeishuLibraryPreset,
+	group: FeishuLibraryCard["attachmentGroups"][number],
+) {
+	const previewPattern =
+		getPresetConfig(preset).previewGroupPattern ??
+		DEFAULT_PREVIEW_GROUP_PATTERN;
+	return previewPattern.test(group.fieldName);
 }
 
 function isImageAttachment(attachment: FeishuAttachment) {
 	return attachment.type?.startsWith("image/") ?? false;
 }
 
+const PRESET_ICON_COMPONENTS: Record<FeishuLibraryPresetIcon, LucideIcon> = {
+	package: Package,
+	shapes: Shapes,
+	grid: Grid3X3,
+};
+
 function PresetIcon(props: { preset: FeishuLibraryPreset }) {
-	switch (props.preset) {
-		case "componentsOfficial":
-		case "components":
-			return <Package size={16} />;
-		case "forms":
-			return <Shapes size={16} />;
-		case "xdbjs":
-		default:
-			return <Grid3X3 size={16} />;
-	}
+	const Icon =
+		PRESET_ICON_COMPONENTS[getPresetConfig(props.preset).icon] ?? Grid3X3;
+	return <Icon size={16} />;
 }
 
 function formatFileSize(size?: number) {

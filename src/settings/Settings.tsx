@@ -6,6 +6,7 @@ import { LL } from "@src/i18n/i18n";
 import { getPresetLabel } from "@src/i18n/preset";
 import CPlugin from "@src/main";
 import type SettingsStore from "@src/settings/SettingsStore";
+import { FeishuLibrarySyncSource, listPresetEntries } from "@src/types/types";
 import { ButtonComponent, Notice, Setting, SettingGroup } from "obsidian";
 import { FC, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
@@ -143,20 +144,8 @@ const GeneralSettingsPanel: FC = () => {
 			.setName(LL.settings.defaultLibraryPreset())
 			.addDropdown((dropdown) => {
 				register("feishu.defaultLibraryPreset", dropdown);
-				for (const preset of Object.keys(s.feishu.downloadPaths)) {
-					if (preset === "formScripts") continue;
-					dropdown.addOption(
-						preset,
-						getPresetLabel(
-							preset as keyof typeof s.feishu.downloadPaths &
-								(
-									| "componentsOfficial"
-									| "components"
-									| "xdbjs"
-									| "forms"
-								),
-						),
-					);
+				for (const [presetKey] of listPresetEntries()) {
+					dropdown.addOption(presetKey, getPresetLabel(presetKey));
 				}
 
 				dropdown
@@ -176,201 +165,76 @@ const GeneralSettingsPanel: FC = () => {
 
 		const folderSettingsGroup = new SettingGroup(el);
 
-		folderSettingsGroup.addSetting((setting) => {
-			setting
-				.setName(
-					LL.settings.componentsDownloadPath({
-						label: getPresetLabel("componentsOfficial"),
-					}),
-				)
-				.addText((text) => {
-					register("feishu.downloadPaths.componentsOfficial", text);
-					text.setPlaceholder(
-						LL.settings.componentsOfficialPathPlaceholder(),
-					)
-						.setValue(s.feishu.downloadPaths.componentsOfficial)
-						.onChange(async (value) => {
-							await settingsStore.updateSettingByPath(
-								"feishu.downloadPaths.componentsOfficial",
-								value.trim(),
-							);
-						});
-				})
-				.addButton((button) => {
-					configureSyncButton(
-						button,
-						LL.settings.syncTooltip({ path: "components.folder" }),
-						async () => {
-							await syncExternalSetting({
-								settingsStore,
-								pluginId: "components",
-								settingKey: "folder",
-								targetPath:
-									"feishu.downloadPaths.componentsOfficial",
-								label: LL.settings.componentsDownloadPath({
-									label: getPresetLabel("components"),
-								}),
-							});
-						},
-					);
-				});
-		});
+		const downloadPathSettingName = (label: string, suffix?: string) =>
+			suffix
+				? LL.settings.presetDownloadPathWithSuffix({ label, suffix })
+				: LL.settings.presetDownloadPath({ label });
 
-		folderSettingsGroup.addSetting((setting) => {
-			setting
-				.setName(
-					LL.settings.componentsDownloadPath({
-						label: getPresetLabel("components"),
-					}),
-				)
-				.addText((text) => {
-					register("feishu.downloadPaths.components", text);
-					text.setPlaceholder(LL.settings.componentsPathPlaceholder())
-						.setValue(s.feishu.downloadPaths.components)
+		// 每个下载目录设置项:输入框 + 可选的外部插件同步按钮,全部由 preset 配置驱动
+		const addDownloadPathSetting = (options: {
+			pathKey: string;
+			name: string;
+			placeholder: string;
+			syncSource?: FeishuLibrarySyncSource;
+		}) => {
+			const settingPath = `feishu.downloadPaths.${options.pathKey}`;
+			folderSettingsGroup.addSetting((setting) => {
+				setting.setName(options.name).addText((text) => {
+					register(settingPath, text);
+					text.setPlaceholder(options.placeholder)
+						.setValue(s.feishu.downloadPaths[options.pathKey] ?? "")
 						.onChange(async (value) => {
 							await settingsStore.updateSettingByPath(
-								"feishu.downloadPaths.components",
+								settingPath,
 								value.trim(),
 							);
 						});
-				})
-				.addButton((button) => {
-					configureSyncButton(
-						button,
-						LL.settings.syncTooltip({ path: "components.folder" }),
-						async () => {
-							await syncExternalSetting({
-								settingsStore,
-								pluginId: "components",
-								settingKey: "folder",
-								targetPath: "feishu.downloadPaths.components",
-								label: LL.settings.componentsDownloadPath({
-									label: getPresetLabel("components"),
-								}),
-							});
-						},
-					);
 				});
-		});
 
-		folderSettingsGroup.addSetting((setting) => {
-			setting
-				.setName(
-					LL.settings.xdbjsDownloadPath({
-						label: getPresetLabel("xdbjs"),
-					}),
-				)
-				.addText((text) => {
-					register("feishu.downloadPaths.xdbjs", text);
-					text.setPlaceholder(LL.settings.xdbjsPathPlaceholder())
-						.setValue(s.feishu.downloadPaths.xdbjs)
-						.onChange(async (value) => {
-							await settingsStore.updateSettingByPath(
-								"feishu.downloadPaths.xdbjs",
-								value.trim(),
-							);
-						});
-				})
-				.addButton((button) => {
-					configureSyncButton(
-						button,
-						LL.settings.syncTooltip({
-							path: "components.scriptFolder",
-						}),
-						async () => {
-							await syncExternalSetting({
-								settingsStore,
-								pluginId: "components",
-								settingKey: "scriptFolder",
-								targetPath: "feishu.downloadPaths.xdbjs",
-								label: LL.settings.xdbjsDownloadPath({
-									label: getPresetLabel("xdbjs"),
-								}),
-							});
-						},
-					);
-				});
-		});
+				const syncSource = options.syncSource;
+				if (syncSource) {
+					setting.addButton((button) => {
+						configureSyncButton(
+							button,
+							LL.settings.syncTooltip({
+								path: `${syncSource.pluginId}.${syncSource.settingKey}`,
+							}),
+							async () => {
+								await syncExternalSetting({
+									settingsStore,
+									pluginId: syncSource.pluginId,
+									settingKey: syncSource.settingKey,
+									targetPath: settingPath,
+									label: options.name,
+								});
+							},
+						);
+					});
+				}
+			});
+		};
 
-		folderSettingsGroup.addSetting((setting) => {
-			setting
-				.setName(
-					LL.settings.formsCformDownloadPath({
-						label: getPresetLabel("forms"),
-					}),
-				)
-				.addText((text) => {
-					register("feishu.downloadPaths.forms", text);
-					text.setPlaceholder(LL.settings.formsPathPlaceholder())
-						.setValue(s.feishu.downloadPaths.forms)
-						.onChange(async (value) => {
-							await settingsStore.updateSettingByPath(
-								"feishu.downloadPaths.forms",
-								value.trim(),
-							);
-						});
-				})
-				.addButton((button) => {
-					configureSyncButton(
-						button,
-						LL.settings.syncTooltip({
-							path: "form-flow.formFolder",
-						}),
-						async () => {
-							await syncExternalSetting({
-								settingsStore,
-								pluginId: "form-flow",
-								settingKey: "formFolder",
-								targetPath: "feishu.downloadPaths.forms",
-								label: LL.settings.formsCformDownloadPath({
-									label: getPresetLabel("forms"),
-								}),
-							});
-						},
-					);
-				});
-		});
+		for (const [presetKey, config] of listPresetEntries()) {
+			const label = getPresetLabel(presetKey);
+			addDownloadPathSetting({
+				pathKey: presetKey,
+				name: downloadPathSettingName(label, config.settingSuffix),
+				placeholder: config.defaultDownloadPath,
+				syncSource: config.syncSource,
+			});
 
-		folderSettingsGroup.addSetting((setting) => {
-			setting
-				.setName(
-					LL.settings.formsJsDownloadPath({
-						label: getPresetLabel("forms"),
-					}),
-				)
-				.addText((text) => {
-					register("feishu.downloadPaths.formScripts", text);
-					text.setPlaceholder(
-						LL.settings.formScriptsPathPlaceholder(),
-					)
-						.setValue(s.feishu.downloadPaths.formScripts)
-						.onChange(async (value) => {
-							await settingsStore.updateSettingByPath(
-								"feishu.downloadPaths.formScripts",
-								value.trim(),
-							);
-						});
-				})
-				.addButton((button) => {
-					configureSyncButton(
-						button,
-						LL.settings.syncTooltip({
-							path: "form-flow.scriptFolder",
-						}),
-						async () => {
-							await syncExternalSetting({
-								settingsStore,
-								pluginId: "form-flow",
-								settingKey: "scriptFolder",
-								targetPath: "feishu.downloadPaths.formScripts",
-								label: LL.settings.formsJsDownloadPath({
-									label: getPresetLabel("forms"),
-								}),
-							});
-						},
-					);
+			if (config.secondaryDownload) {
+				addDownloadPathSetting({
+					pathKey: config.secondaryDownload.pathKey,
+					name: downloadPathSettingName(
+						label,
+						config.secondaryDownload.settingSuffix,
+					),
+					placeholder: config.secondaryDownload.defaultPath,
+					syncSource: config.secondaryDownload.syncSource,
 				});
-		});
+			}
+		}
 
 		new Setting(el)
 			.setName(LL.settings.refreshGroupTitle())

@@ -181,45 +181,16 @@ type RootTranslation = {
 		 */
 		appSecretPlaceholder: string
 		/**
-		 * F​e​i​s​h​u​D​o​w​n​l​o​a​d​s​/​c​o​m​p​o​n​e​n​t​s​-​o​f​f​i​c​i​a​l
-		 */
-		componentsOfficialPathPlaceholder: string
-		/**
-		 * F​e​i​s​h​u​D​o​w​n​l​o​a​d​s​/​x​d​b​j​s
-		 */
-		xdbjsPathPlaceholder: string
-		/**
-		 * F​e​i​s​h​u​D​o​w​n​l​o​a​d​s​/​c​o​m​p​o​n​e​n​t​s
-		 */
-		componentsPathPlaceholder: string
-		/**
-		 * F​e​i​s​h​u​D​o​w​n​l​o​a​d​s​/​f​o​r​m​s
-		 */
-		formsPathPlaceholder: string
-		/**
-		 * F​e​i​s​h​u​D​o​w​n​l​o​a​d​s​/​f​o​r​m​s​/​s​c​r​i​p​t​s
-		 */
-		formScriptsPathPlaceholder: string
-		/**
 		 * {​l​a​b​e​l​}​ ​下​载​目​录
 		 * @param {unknown} label
 		 */
-		xdbjsDownloadPath: RequiredParams<'label'>
+		presetDownloadPath: RequiredParams<'label'>
 		/**
-		 * {​l​a​b​e​l​}​ ​下​载​目​录
+		 * {​l​a​b​e​l​}​ ​{​s​u​f​f​i​x​}​ ​下​载​目​录
 		 * @param {unknown} label
+		 * @param {unknown} suffix
 		 */
-		componentsDownloadPath: RequiredParams<'label'>
-		/**
-		 * {​l​a​b​e​l​}​ ​c​f​o​r​m​ ​下​载​目​录
-		 * @param {unknown} label
-		 */
-		formsCformDownloadPath: RequiredParams<'label'>
-		/**
-		 * {​l​a​b​e​l​}​ ​J​S​ ​下​载​目​录
-		 * @param {unknown} label
-		 */
-		formsJsDownloadPath: RequiredParams<'label'>
+		presetDownloadPathWithSuffix: RequiredParams<'label' | 'suffix'>
 		/**
 		 * 同​步​按​钮​仅​用​于​和​「​c​o​m​p​o​n​e​n​t​s​」​「​f​o​r​m​-​f​l​o​w​」​插​件​中​的​设​置​保​持​一​致​，​并​非​强​制​，​你​也​可​以​按​自​己​的​需​要​修​改​这​个​目​录​。
 		 */
@@ -746,41 +717,13 @@ export type TranslationFunctions = {
 		 */
 		appSecretPlaceholder: () => LocalizedString
 		/**
-		 * FeishuDownloads/components-official
-		 */
-		componentsOfficialPathPlaceholder: () => LocalizedString
-		/**
-		 * FeishuDownloads/xdbjs
-		 */
-		xdbjsPathPlaceholder: () => LocalizedString
-		/**
-		 * FeishuDownloads/components
-		 */
-		componentsPathPlaceholder: () => LocalizedString
-		/**
-		 * FeishuDownloads/forms
-		 */
-		formsPathPlaceholder: () => LocalizedString
-		/**
-		 * FeishuDownloads/forms/scripts
-		 */
-		formScriptsPathPlaceholder: () => LocalizedString
-		/**
 		 * {label} 下载目录
 		 */
-		xdbjsDownloadPath: (arg: { label: unknown }) => LocalizedString
+		presetDownloadPath: (arg: { label: unknown }) => LocalizedString
 		/**
-		 * {label} 下载目录
+		 * {label} {suffix} 下载目录
 		 */
-		componentsDownloadPath: (arg: { label: unknown }) => LocalizedString
-		/**
-		 * {label} cform 下载目录
-		 */
-		formsCformDownloadPath: (arg: { label: unknown }) => LocalizedString
-		/**
-		 * {label} JS 下载目录
-		 */
-		formsJsDownloadPath: (arg: { label: unknown }) => LocalizedString
+		presetDownloadPathWithSuffix: (arg: { label: unknown, suffix: unknown }) => LocalizedString
 		/**
 		 * 同步按钮仅用于和「components」「form-flow」插件中的设置保持一致，并非强制，你也可以按自己的需要修改这个目录。
 		 */

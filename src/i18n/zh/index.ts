@@ -55,16 +55,8 @@ const zh = {
 		},
 		appIdPlaceholder: "cli_xxx",
 		appSecretPlaceholder: "secret",
-		componentsOfficialPathPlaceholder:
-			"FeishuDownloads/components-official",
-		xdbjsPathPlaceholder: "FeishuDownloads/xdbjs",
-		componentsPathPlaceholder: "FeishuDownloads/components",
-		formsPathPlaceholder: "FeishuDownloads/forms",
-		formScriptsPathPlaceholder: "FeishuDownloads/forms/scripts",
-		xdbjsDownloadPath: "{label} 下载目录",
-		componentsDownloadPath: "{label} 下载目录",
-		formsCformDownloadPath: "{label} cform 下载目录",
-		formsJsDownloadPath: "{label} JS 下载目录",
+		presetDownloadPath: "{label} 下载目录",
+		presetDownloadPathWithSuffix: "{label} {suffix} 下载目录",
 		syncHint:
 			"同步按钮仅用于和「components」「form-flow」插件中的设置保持一致，并非强制，你也可以按自己的需要修改这个目录。",
 		syncTooltip: "同步 {path}",

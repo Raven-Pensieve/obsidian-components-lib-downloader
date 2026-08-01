@@ -6,7 +6,7 @@ import {
 	FeishuLibraryCard,
 	FeishuRecord,
 } from "@src/types/feishu";
-import { FeishuLibraryPreset } from "@src/types/types";
+import { FeishuLibraryPreset, getPresetConfig } from "@src/types/types";
 import { FeishuApiError } from "./auth";
 import { requestJson } from "./request";
 
@@ -148,13 +148,7 @@ function getTitleField(
 	preset: FeishuLibraryPreset,
 	textFields: Array<{ key: string; value: string }>,
 ) {
-	const presetPreferredTitleKeys: Partial<
-		Record<FeishuLibraryPreset, string[]>
-	> = {
-		componentsOfficial: ["文本"],
-	};
-
-	const preferredKeys = presetPreferredTitleKeys[preset] ?? [];
+	const preferredKeys = getPresetConfig(preset).titleFieldKeys ?? [];
 	for (const key of preferredKeys) {
 		const field = textFields.find((item) => item.key === key);
 		if (field) {
