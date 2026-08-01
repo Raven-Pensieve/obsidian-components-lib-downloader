@@ -18,6 +18,7 @@ import {
 	FeishuLibraryPreset,
 	getPresetConfig,
 	IPluginSettings,
+	listPresetEntries,
 	OverwriteMode,
 } from "./types/types";
 import FeishuAuthService, { FeishuApiError } from "./utils/feishu/auth";
@@ -25,6 +26,7 @@ import {
 	buildLibraryCards,
 	fetchRecordTotal,
 	findModifiedTimeFieldName,
+	sanitizeRecordsForCache,
 	searchAllRecords,
 	searchRecordsModifiedAfter,
 } from "./utils/feishu/bitable";
@@ -46,24 +48,56 @@ interface CachedPreviewUrl {
 	createdAt: number;
 }
 
-interface PersistedCache {
+/** 旧版单文件缓存(v1),仅用于迁移读取 */
+interface LegacyPersistedCache {
 	version: 1;
 	records: Partial<Record<FeishuLibraryPreset, CachedRecords>>;
 }
 
-const CACHE_FILE_VERSION = 1;
+/** v2:每个 preset 一个缓存文件,只在该库变化时重写 */
+interface PersistedPresetCache {
+	version: 2;
+	cached: CachedRecords;
+}
+
+const LEGACY_CACHE_FILE_VERSION = 1;
+const PRESET_CACHE_FILE_VERSION = 2;
 const PERSIST_DEBOUNCE_MS = 2000;
 /** 预览图网络下载的最大并发数 */
 const PREVIEW_DOWNLOAD_CONCURRENCY = 4;
 /** 磁盘预览缓存的总大小上限(超出后按 mtime 从旧到新淘汰) */
 const PREVIEW_DISK_CACHE_MAX_BYTES = 50 * 1024 * 1024;
 
-function isPersistedCache(value: unknown): value is PersistedCache {
+function isLegacyPersistedCache(
+	value: unknown,
+): value is LegacyPersistedCache {
 	if (!value || typeof value !== "object") {
 		return false;
 	}
 	const record = value as Record<string, unknown>;
-	return record.version === CACHE_FILE_VERSION && "records" in record;
+	return (
+		record.version === LEGACY_CACHE_FILE_VERSION &&
+		typeof record.records === "object" &&
+		record.records !== null
+	);
+}
+
+function isPersistedPresetCache(
+	value: unknown,
+): value is PersistedPresetCache {
+	if (!value || typeof value !== "object") {
+		return false;
+	}
+	const record = value as Record<string, unknown>;
+	if (record.version !== PRESET_CACHE_FILE_VERSION) {
+		return false;
+	}
+	const cached = record.cached;
+	return Boolean(
+		cached &&
+			typeof cached === "object" &&
+			Array.isArray((cached as { records?: unknown }).records),
+	);
 }
 
 function computeMaxLastModified(records: FeishuRecord[]): number {
@@ -124,6 +158,8 @@ export default class CPlugin extends Plugin {
 	libraryRecordsCache: Partial<Record<FeishuLibraryPreset, CachedRecords>> =
 		{};
 	private cachePersistTimer?: number;
+	/** 待落盘的 preset 集合:只有变化过的库才会被重写到磁盘 */
+	private readonly dirtyCachePresets = new Set<FeishuLibraryPreset>();
 	private readonly previewDownloadSemaphore = new Semaphore(
 		PREVIEW_DOWNLOAD_CONCURRENCY,
 	);
@@ -151,6 +187,10 @@ export default class CPlugin extends Plugin {
 
 	private get cacheFilePath(): string {
 		return `${this.manifest.dir ?? "."}/cache.json`;
+	}
+
+	private presetCacheFilePath(preset: FeishuLibraryPreset): string {
+		return `${this.manifest.dir ?? "."}/cache-${preset}.json`;
 	}
 
 	private get previewCacheDir(): string {
@@ -191,36 +231,89 @@ export default class CPlugin extends Plugin {
 	}
 
 	/**
-	 * 从插件配置目录的 cache.json 加载持久化缓存。
-	 * 文件缺失或格式不符时静默跳过，不影响插件启动。
+	 * 从插件配置目录加载持久化缓存(v2:每个 preset 一个 cache-<preset>.json)。
+	 * 文件缺失或格式不符时静默跳过,不影响插件启动;
+	 * 随后尝试迁移旧版单文件 cache.json。
 	 */
 	private async loadPersistedCache() {
-		try {
-			const path = this.cacheFilePath;
-			if (!(await this.app.vault.adapter.exists(path))) {
-				return;
-			}
-			const raw = await this.app.vault.adapter.read(path);
-			const parsed: unknown = JSON.parse(raw);
-			if (!isPersistedCache(parsed)) {
+		const adapter = this.app.vault.adapter;
+		for (const [preset] of listPresetEntries()) {
+			try {
+				const path = this.presetCacheFilePath(preset);
+				if (!(await adapter.exists(path))) {
+					continue;
+				}
+				const parsed: unknown = JSON.parse(await adapter.read(path));
+				if (!isPersistedPresetCache(parsed)) {
+					console.warn(
+						"[components-lib-downloader] Discarded preset cache: schema mismatch",
+						{ preset },
+					);
+					continue;
+				}
+				this.libraryRecordsCache[preset] = parsed.cached;
+			} catch (error) {
 				console.warn(
-					"[components-lib-downloader] Discarded cache.json: schema mismatch",
+					"[components-lib-downloader] Failed to load preset cache",
+					{ preset, error },
 				);
+			}
+		}
+
+		await this.migrateLegacyCache();
+
+		console.info(
+			"[components-lib-downloader] Loaded persisted records cache",
+			{
+				presets: Object.keys(this.libraryRecordsCache),
+			},
+		);
+	}
+
+	/**
+	 * 旧版单文件 cache.json → v2 分文件迁移。
+	 * 迁移时按新规则裁剪一遍旧 records,完成后删除旧文件。
+	 */
+	private async migrateLegacyCache() {
+		try {
+			const adapter = this.app.vault.adapter;
+			const path = this.cacheFilePath;
+			if (!(await adapter.exists(path))) {
 				return;
 			}
-			this.libraryRecordsCache = parsed.records;
+			const parsed: unknown = JSON.parse(await adapter.read(path));
+			if (isLegacyPersistedCache(parsed)) {
+				for (const [preset] of listPresetEntries()) {
+					const cached = parsed.records[preset];
+					if (!cached || this.libraryRecordsCache[preset]) {
+						continue;
+					}
+					this.libraryRecordsCache[preset] = {
+						...cached,
+						records: sanitizeRecordsForCache(cached.records),
+					};
+					this.dirtyCachePresets.add(preset);
+				}
+				if (this.dirtyCachePresets.size > 0) {
+					this.schedulePersistCache();
+				}
+			}
+			await adapter.remove(path);
 			console.info(
-				"[components-lib-downloader] Loaded persisted records cache",
-				{
-					presets: Object.keys(parsed.records),
-				},
+				"[components-lib-downloader] Migrated legacy cache.json to per-preset files",
 			);
 		} catch (error) {
 			console.warn(
-				"[components-lib-downloader] Failed to load persisted cache",
+				"[components-lib-downloader] Legacy cache migration failed",
 				error,
 			);
 		}
+	}
+
+	/** 标记某个 preset 的缓存已变化,并安排防抖落盘 */
+	private markCacheDirty(preset: FeishuLibraryPreset) {
+		this.dirtyCachePresets.add(preset);
+		this.schedulePersistCache();
 	}
 
 	/**
@@ -236,21 +329,35 @@ export default class CPlugin extends Plugin {
 		}, PERSIST_DEBOUNCE_MS);
 	}
 
+	/**
+	 * 只把标脏的 preset 写入各自的 cache-<preset>.json;
+	 * 写失败的 preset 重新标脏,等待下次防抖机会重试。
+	 */
 	private async persistCacheNow() {
-		try {
-			const payload: PersistedCache = {
-				version: CACHE_FILE_VERSION,
-				records: this.libraryRecordsCache,
-			};
-			await this.app.vault.adapter.write(
-				this.cacheFilePath,
-				JSON.stringify(payload),
-			);
-		} catch (error) {
-			console.warn(
-				"[components-lib-downloader] Failed to persist records cache",
-				error,
-			);
+		const presets = Array.from(this.dirtyCachePresets);
+		this.dirtyCachePresets.clear();
+
+		for (const preset of presets) {
+			const cached = this.libraryRecordsCache[preset];
+			if (!cached) {
+				continue;
+			}
+			try {
+				const payload: PersistedPresetCache = {
+					version: PRESET_CACHE_FILE_VERSION,
+					cached,
+				};
+				await this.app.vault.adapter.write(
+					this.presetCacheFilePath(preset),
+					JSON.stringify(payload),
+				);
+			} catch (error) {
+				console.warn(
+					"[components-lib-downloader] Failed to persist records cache",
+					{ preset, error },
+				);
+				this.dirtyCachePresets.add(preset);
+			}
 		}
 	}
 
@@ -420,19 +527,21 @@ export default class CPlugin extends Plugin {
 	}
 
 	/**
-	 * 拉取 records;若首次尝试用的是缓存的 appToken 且失败,
-	 * 强制重新 resolve 后重试一次,避免缓存失效导致持续报错。
+	 * 拉取 records(结果已按缓存需要裁剪);若首次尝试用的是缓存的 appToken
+	 * 且失败,强制重新 resolve 后重试一次,避免缓存失效导致持续报错。
 	 */
 	private async searchRecordsWithTargetRetry(
 		preset: FeishuLibraryPreset,
 	): Promise<FeishuRecord[]> {
 		const context = await this.resolveFeishuContext(preset);
 		try {
-			return await searchAllRecords(
-				context.tenantAccessToken,
-				context.appToken,
-				context.tableId,
-				context.viewId,
+			return sanitizeRecordsForCache(
+				await searchAllRecords(
+					context.tenantAccessToken,
+					context.appToken,
+					context.tableId,
+					context.viewId,
+				),
 			);
 		} catch (error) {
 			if (
@@ -443,11 +552,13 @@ export default class CPlugin extends Plugin {
 			}
 			this.invalidateResolvedTarget(preset);
 			const fresh = await this.resolveFeishuContext(preset);
-			return await searchAllRecords(
-				fresh.tenantAccessToken,
-				fresh.appToken,
-				fresh.tableId,
-				fresh.viewId,
+			return sanitizeRecordsForCache(
+				await searchAllRecords(
+					fresh.tenantAccessToken,
+					fresh.appToken,
+					fresh.tableId,
+					fresh.viewId,
+				),
 			);
 		}
 	}
@@ -544,7 +655,7 @@ export default class CPlugin extends Plugin {
 				fetchedAt: Date.now(),
 				maxLastModified,
 			};
-			this.schedulePersistCache();
+			this.markCacheDirty(preset);
 			console.debug(
 				"[components-lib-downloader] Delta check: no changes, renew fetchedAt only",
 				{ preset },
@@ -559,7 +670,7 @@ export default class CPlugin extends Plugin {
 		};
 		// 内容已变化：清掉该 preset 下不再存在的预览图 blob
 		this.invalidatePreviewCache(preset);
-		this.schedulePersistCache();
+		this.markCacheDirty(preset);
 		if (options.silentDelta) {
 			try {
 				this.notifyLibraryCacheUpdated(preset);
@@ -606,12 +717,14 @@ export default class CPlugin extends Plugin {
 				return null;
 			}
 
-			const changed = await searchRecordsModifiedAfter(
-				context.tenantAccessToken,
-				context.appToken,
-				context.tableId,
-				fieldName,
-				cached.maxLastModified,
+			const changed = sanitizeRecordsForCache(
+				await searchRecordsModifiedAfter(
+					context.tenantAccessToken,
+					context.appToken,
+					context.tableId,
+					fieldName,
+					cached.maxLastModified,
+				),
 			);
 			const total = await fetchRecordTotal(
 				context.tenantAccessToken,
@@ -639,7 +752,7 @@ export default class CPlugin extends Plugin {
 					fetchedAt: Date.now(),
 					maxLastModified: cached.maxLastModified,
 				};
-				this.schedulePersistCache();
+				this.markCacheDirty(preset);
 				console.debug(
 					"[components-lib-downloader] Incremental check: no changes",
 					{ preset },
@@ -664,7 +777,7 @@ export default class CPlugin extends Plugin {
 				maxLastModified,
 			};
 			this.invalidatePreviewCache(preset);
-			this.schedulePersistCache();
+			this.markCacheDirty(preset);
 			if (options.silentDelta) {
 				try {
 					this.notifyLibraryCacheUpdated(preset);
