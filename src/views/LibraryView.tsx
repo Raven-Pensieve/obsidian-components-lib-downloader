@@ -30,7 +30,15 @@ import {
 	Shapes,
 } from "lucide-react";
 import { ItemView, Notice, WorkspaceLeaf } from "obsidian";
-import { CSSProperties, useEffect, useMemo, useRef, useState } from "react";
+import {
+	CSSProperties,
+	memo,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { createRoot, Root } from "react-dom/client";
 
 export const LIBRARY_VIEW_TYPE = "components-lib-downloader-view";
@@ -235,10 +243,20 @@ function LibraryViewApp(props: LibraryViewAppProps) {
 	const downloadPath = props.plugin.getDownloadPathDisplay(
 		props.activePreset,
 	);
-	const sortedCards = sortCards(props.cards, sortMode);
+	// 排序结果 memo 化:props.cards 引用未变(插件侧按 records 引用复用)且
+	// 排序方式不变时,列数组引用保持稳定,下游 masonry memo 与卡片 memo 才能生效
+	const sortedCards = useMemo(
+		() => sortCards(props.cards, sortMode),
+		[props.cards, sortMode],
+	);
 	const sortedCardColumns = useMemo(
 		() => buildMasonryColumns(sortedCards, columnCount),
 		[sortedCards, columnCount],
+	);
+	const handlePreview = useCallback(
+		(images: string[], index: number, title: string) =>
+			setLightbox({ images, index, title }),
+		[],
 	);
 
 	// 监听 plugin 的缓存更新事件（后台 delta 刷新命中变化时触发）
@@ -471,9 +489,7 @@ function LibraryViewApp(props: LibraryViewAppProps) {
 									preset={props.activePreset}
 									plugin={props.plugin}
 									card={card}
-									onPreview={(images, index, title) =>
-										setLightbox({ images, index, title })
-									}
+									onPreview={handlePreview}
 									onDownload={props.onDownload}
 								/>
 							))}
@@ -592,7 +608,11 @@ function LibraryViewApp(props: LibraryViewAppProps) {
 	);
 }
 
-function LibraryCard(props: {
+/**
+ * memo 化的卡片组件:props 引用稳定时(卡片数组由插件侧按 records 引用复用),
+ * lightbox 开关、排序切换等父级 state 变化不再触发全部卡片重渲染。
+ */
+const LibraryCard = memo(function LibraryCard(props: {
 	preset: FeishuLibraryPreset;
 	plugin: CPlugin;
 	card: FeishuLibraryCard;
@@ -839,7 +859,7 @@ function LibraryCard(props: {
 			</div>
 		</article>
 	);
-}
+});
 
 function getPreviewAttachments(card: FeishuLibraryCard) {
 	const previewGroup = card.attachmentGroups.find((group) =>
@@ -1144,6 +1164,10 @@ function areCardsEqualByRecord(
 	left: FeishuLibraryCard[],
 	right: FeishuLibraryCard[],
 ): boolean {
+	// 插件侧按 records 引用复用卡片数组,未变化时两边是同一引用
+	if (left === right) {
+		return true;
+	}
 	if (left.length !== right.length) {
 		return false;
 	}
