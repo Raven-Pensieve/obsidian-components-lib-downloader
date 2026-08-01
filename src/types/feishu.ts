@@ -50,6 +50,37 @@ export interface FeishuBitableSearchResponse {
 	};
 }
 
+export interface FeishuSearchFilterCondition {
+	field_name: string;
+	operator: string;
+	value?: string[];
+}
+
+export interface FeishuSearchFilter {
+	conjunction: "and" | "or";
+	conditions: FeishuSearchFilterCondition[];
+}
+
+export interface FeishuFieldMeta {
+	field_id: string;
+	field_name: string;
+	/** 字段类型编号,1001 创建时间 / 1002 修改时间 */
+	type: number;
+	ui_type?: string;
+	is_primary?: boolean;
+}
+
+export interface FeishuFieldListResponse {
+	code: number;
+	msg: string;
+	data: {
+		has_more: boolean;
+		page_token?: string;
+		total: number;
+		items: FeishuFieldMeta[];
+	};
+}
+
 export interface FeishuResolvedTarget {
 	nodeToken: string;
 	appToken: string;

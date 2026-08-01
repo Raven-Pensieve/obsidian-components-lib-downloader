@@ -21,7 +21,13 @@ import {
 	OverwriteMode,
 } from "./types/types";
 import FeishuAuthService, { FeishuApiError } from "./utils/feishu/auth";
-import { buildLibraryCards, searchAllRecords } from "./utils/feishu/bitable";
+import {
+	buildLibraryCards,
+	fetchRecordTotal,
+	findModifiedTimeFieldName,
+	searchAllRecords,
+	searchRecordsModifiedAfter,
+} from "./utils/feishu/bitable";
 import { downloadAttachment } from "./utils/feishu/download";
 import { resolveBitableTarget } from "./utils/feishu/wiki";
 import { guessMimeType } from "./utils/guessMimeType";
@@ -135,6 +141,8 @@ export default class CPlugin extends Plugin {
 		string,
 		Promise<FeishuResolvedTarget>
 	>();
+	/** 每张表的「修改时间」字段名缓存,null 表示该表没有此类字段 */
+	private readonly modifiedTimeFieldCache = new Map<string, string | null>();
 
 	private get cacheFilePath(): string {
 		return `${this.manifest.dir ?? "."}/cache.json`;
@@ -478,13 +486,16 @@ export default class CPlugin extends Plugin {
 	/**
 	 * 拉取某个 preset 的库卡片。
 	 *
-	 * - `forceRefresh=true` 时无条件全量拉取（用户手动刷新）。
-	 * - 命中 TTL 内的缓存时直接返回（含 TTL=0 时永久命中）。
-	 * - 缓存超出 TTL 时，先做一次全量拉取并比较 `maxLastModified`：
-	 *   - 与本地一致 → 仅刷新 `fetchedAt`，沿用旧的 records（避免无谓的 UI 重渲染）
+	 * - `forceRefresh=true` 时无条件全量拉取(用户手动刷新)。
+	 * - 命中 TTL 内的缓存时直接返回(含 TTL=0 时永久命中)。
+	 * - 缓存超出 TTL 时,优先走增量探测(tryIncrementalRefresh):
+	 *   只拉「修改时间 > 本地水位」的记录 + 一次总数探测,流量远小于全量;
+	 *   增量不可用(无修改时间字段/有视图/检测到删除/请求失败)时
+	 *   回退全量拉取并比较 `maxLastModified`:
+	 *   - 与本地一致 → 仅刷新 `fetchedAt`,沿用旧的 records(避免无谓的 UI 重渲染)
 	 *   - 不一致 → 用新数据替换缓存
 	 *
-	 * `options.silentDelta=true` 时即使触发了更新也不会抛错，便于后台软刷新。
+	 * `options.silentDelta=true` 时即使触发了更新也不会抛错,便于后台软刷新。
 	 */
 	async loadLibraryCards(
 		preset: FeishuLibraryPreset,
@@ -500,6 +511,17 @@ export default class CPlugin extends Plugin {
 			cached !== undefined
 		) {
 			return buildLibraryCards(preset, cached.records);
+		}
+
+		if (!forceRefresh && cached && cached.records.length > 0) {
+			const incremental = await this.tryIncrementalRefresh(
+				preset,
+				cached,
+				options,
+			);
+			if (incremental) {
+				return incremental;
+			}
 		}
 
 		const records = await this.searchRecordsWithTargetRetry(preset);
@@ -544,6 +566,150 @@ export default class CPlugin extends Plugin {
 			}
 		}
 		return buildLibraryCards(preset, records);
+	}
+
+	/**
+	 * 增量刷新探测:基于表的「修改时间」字段只拉取本地水位之后的变更,
+	 * 配合一次 page_size=1 的总数探测检测删除。
+	 *
+	 * 返回 null 表示增量不可用,调用方应回退全量拉取。不可用的情形:
+	 * - preset 使用了视图(filter 与视图语义不可靠地叠加);
+	 * - 本地没有可靠的时间水位(旧版本缓存 maxLastModified 为 0);
+	 * - 表内没有「修改时间」类型字段;
+	 * - 探测到删除(增量结果无法得知被删了哪些记录);
+	 * - 任何请求失败(增量只是优化,失败静默回退)。
+	 *
+	 * 已知边界:若「修改时间」字段被配置为只跟踪部分列,对未跟踪列的编辑
+	 * 不会被增量探测发现,需等用户手动刷新(forceRefresh 全量)兜底。
+	 */
+	private async tryIncrementalRefresh(
+		preset: FeishuLibraryPreset,
+		cached: CachedRecords,
+		options: { silentDelta?: boolean },
+	): Promise<FeishuLibraryCard[] | null> {
+		try {
+			const context = await this.resolveFeishuContext(preset);
+			if (context.viewId) {
+				return null;
+			}
+			if (!(cached.maxLastModified > 0)) {
+				return null;
+			}
+
+			const fieldName = await this.getModifiedTimeFieldName(context);
+			if (!fieldName) {
+				return null;
+			}
+
+			const changed = await searchRecordsModifiedAfter(
+				context.tenantAccessToken,
+				context.appToken,
+				context.tableId,
+				fieldName,
+				cached.maxLastModified,
+			);
+			const total = await fetchRecordTotal(
+				context.tenantAccessToken,
+				context.appToken,
+				context.tableId,
+			);
+
+			const cachedIds = new Set<string>(
+				cached.records.map((record) => record.record_id),
+			);
+			const newRecords = changed.filter(
+				(record) => !cachedIds.has(record.record_id),
+			);
+			const deletedCount =
+				cached.records.length + newRecords.length - total;
+			if (deletedCount !== 0) {
+				// 有删除或数据不一致,增量结果不完整,交给全量兜底
+				return null;
+			}
+
+			if (changed.length === 0) {
+				// 无任何变化:仅续期,不触碰 records 引用
+				this.libraryRecordsCache[preset] = {
+					records: cached.records,
+					fetchedAt: Date.now(),
+					maxLastModified: cached.maxLastModified,
+				};
+				this.schedulePersistCache();
+				console.debug(
+					"[components-lib-downloader] Incremental check: no changes",
+					{ preset },
+				);
+				return buildLibraryCards(preset, cached.records);
+			}
+
+			const changedById = new Map<string, FeishuRecord>(
+				changed.map((record) => [record.record_id, record]),
+			);
+			const merged = cached.records
+				.map((record) => changedById.get(record.record_id) ?? record)
+				.concat(newRecords);
+			const maxLastModified = Math.max(
+				cached.maxLastModified,
+				computeMaxLastModified(changed),
+			);
+
+			this.libraryRecordsCache[preset] = {
+				records: merged,
+				fetchedAt: Date.now(),
+				maxLastModified,
+			};
+			this.invalidatePreviewCache(preset);
+			this.schedulePersistCache();
+			if (options.silentDelta) {
+				try {
+					this.notifyLibraryCacheUpdated(preset);
+				} catch (error) {
+					console.warn(
+						"[components-lib-downloader] Silent delta notify failed",
+						error,
+					);
+				}
+			}
+			console.info(
+				"[components-lib-downloader] Incremental refresh applied",
+				{
+					preset,
+					changed: changed.length,
+					added: newRecords.length,
+				},
+			);
+			return buildLibraryCards(preset, merged);
+		} catch (error) {
+			console.warn(
+				"[components-lib-downloader] Incremental refresh failed, falling back to full fetch",
+				{ preset, error },
+			);
+			return null;
+		}
+	}
+
+	/**
+	 * 查找并缓存某张表的「修改时间」字段名。
+	 * 查询成功(含"没有该字段"的 null 结果)会被缓存;请求失败不缓存,下次重试。
+	 */
+	private async getModifiedTimeFieldName(context: {
+		tenantAccessToken: string;
+		appToken: string;
+		tableId: string;
+	}): Promise<string | null> {
+		const cacheKey = `${context.appToken}/${context.tableId}`;
+		const cachedName = this.modifiedTimeFieldCache.get(cacheKey);
+		if (cachedName !== undefined) {
+			return cachedName;
+		}
+
+		const fieldName = await findModifiedTimeFieldName(
+			context.tenantAccessToken,
+			context.appToken,
+			context.tableId,
+		);
+		this.modifiedTimeFieldCache.set(cacheKey, fieldName);
+		return fieldName;
 	}
 
 	/**

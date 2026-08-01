@@ -3,8 +3,10 @@ import {
 	FeishuAttachment,
 	FeishuAttachmentGroup,
 	FeishuBitableSearchResponse,
+	FeishuFieldListResponse,
 	FeishuLibraryCard,
 	FeishuRecord,
+	FeishuSearchFilter,
 } from "@src/types/feishu";
 import { FeishuLibraryPreset, getPresetConfig } from "@src/types/types";
 import { FeishuApiError } from "./auth";
@@ -16,25 +18,51 @@ function isBitableSearchResponse(
 	return "code" in data && data.code === 0 && "data" in data;
 }
 
-export async function searchAllRecords(
+function isFieldListResponse(
+	data: FeishuFieldListResponse | { msg?: string; code?: number },
+): data is FeishuFieldListResponse {
+	return "code" in data && data.code === 0 && "data" in data;
+}
+
+interface SearchRecordsOptions {
+	viewId?: string;
+	filter?: FeishuSearchFilter;
+	/** 每页大小,默认 500(接口上限) */
+	pageSize?: number;
+	/** 最多拉取的页数;不设则翻完所有页 */
+	maxPages?: number;
+}
+
+/**
+ * 分页搜索 records 的核心实现。
+ * 始终带 automatic_fields=true,保证返回 created_time / last_modified_time
+ * 元数据(delta 检测与增量刷新的时间水位都依赖它)。
+ */
+async function searchRecordsPaged(
 	tenantAccessToken: string,
 	appToken: string,
 	tableId: string,
-	viewId?: string,
-): Promise<FeishuRecord[]> {
+	options: SearchRecordsOptions = {},
+): Promise<{ items: FeishuRecord[]; total: number }> {
 	if (!tableId) {
 		throw new FeishuApiError(LL.feishu.errors.missingTableId());
 	}
 
+	const pageSize = options.pageSize ?? 500;
 	const items: FeishuRecord[] = [];
 	let pageToken = "";
 	let hasMore = true;
+	let total = 0;
+	let pages = 0;
 
-	while (hasMore) {
+	while (
+		hasMore &&
+		(options.maxPages === undefined || pages < options.maxPages)
+	) {
 		const searchUrl = new URL(
 			`https://open.feishu.cn/open-apis/bitable/v1/apps/${appToken}/tables/${tableId}/records/search`,
 		);
-		searchUrl.searchParams.set("page_size", "500");
+		searchUrl.searchParams.set("page_size", String(pageSize));
 		if (pageToken) {
 			searchUrl.searchParams.set("page_token", pageToken);
 		}
@@ -49,7 +77,9 @@ export async function searchAllRecords(
 				"Content-Type": "application/json; charset=utf-8",
 			},
 			body: JSON.stringify({
-				view_id: viewId || undefined,
+				view_id: options.viewId || undefined,
+				filter: options.filter,
+				automatic_fields: true,
 			}),
 		});
 
@@ -61,7 +91,8 @@ export async function searchAllRecords(
 					data,
 					appToken,
 					tableId,
-					viewId,
+					viewId: options.viewId,
+					hasFilter: Boolean(options.filter),
 				},
 			);
 			throw new FeishuApiError(
@@ -74,15 +105,136 @@ export async function searchAllRecords(
 		}
 
 		items.push(...data.data.items);
+		total = data.data.total;
 		hasMore = data.data.has_more;
 		pageToken = data.data.page_token ?? "";
+		pages += 1;
 	}
+
+	return { items, total };
+}
+
+export async function searchAllRecords(
+	tenantAccessToken: string,
+	appToken: string,
+	tableId: string,
+	viewId?: string,
+): Promise<FeishuRecord[]> {
+	const { items } = await searchRecordsPaged(
+		tenantAccessToken,
+		appToken,
+		tableId,
+		{ viewId },
+	);
 
 	console.info("[components-lib-downloader] Fetched bitable records", {
 		tableId,
 		count: items.length,
 	});
 	return items;
+}
+
+/**
+ * 只拉取「修改时间」字段晚于 sinceMs 的记录(增量刷新用)。
+ * fieldName 必须是修改时间类型的字段,由 findModifiedTimeFieldName 发现。
+ */
+export async function searchRecordsModifiedAfter(
+	tenantAccessToken: string,
+	appToken: string,
+	tableId: string,
+	modifiedTimeFieldName: string,
+	sinceMs: number,
+): Promise<FeishuRecord[]> {
+	const { items } = await searchRecordsPaged(
+		tenantAccessToken,
+		appToken,
+		tableId,
+		{
+			filter: {
+				conjunction: "and",
+				conditions: [
+					{
+						field_name: modifiedTimeFieldName,
+						operator: "isGreater",
+						value: ["ExactDate", String(sinceMs)],
+					},
+				],
+			},
+		},
+	);
+	return items;
+}
+
+/**
+ * 以 page_size=1 的最小代价探测表内记录总数(用于删除检测)。
+ */
+export async function fetchRecordTotal(
+	tenantAccessToken: string,
+	appToken: string,
+	tableId: string,
+): Promise<number> {
+	const { total } = await searchRecordsPaged(
+		tenantAccessToken,
+		appToken,
+		tableId,
+		{ pageSize: 1, maxPages: 1 },
+	);
+	return total;
+}
+
+/**
+ * 在表的字段元数据中查找「修改时间」类型字段(type 1002 / ui_type ModifiedTime)。
+ * 该字段由多维表格自动维护,可作为增量过滤的可靠时间水位;找不到返回 null。
+ */
+export async function findModifiedTimeFieldName(
+	tenantAccessToken: string,
+	appToken: string,
+	tableId: string,
+): Promise<string | null> {
+	let pageToken = "";
+	let hasMore = true;
+
+	while (hasMore) {
+		const fieldsUrl = new URL(
+			`https://open.feishu.cn/open-apis/bitable/v1/apps/${appToken}/tables/${tableId}/fields`,
+		);
+		fieldsUrl.searchParams.set("page_size", "100");
+		if (pageToken) {
+			fieldsUrl.searchParams.set("page_token", pageToken);
+		}
+
+		const { status, data } = await requestJson<
+			FeishuFieldListResponse | { msg?: string; code?: number }
+		>({
+			url: fieldsUrl.toString(),
+			method: "GET",
+			headers: {
+				Authorization: `Bearer ${tenantAccessToken}`,
+				"Content-Type": "application/json; charset=utf-8",
+			},
+		});
+
+		if (status < 200 || status >= 300 || !isFieldListResponse(data)) {
+			// 仅在增量探测路径使用,调用方会捕获并回退全量拉取,无需 i18n 文案
+			throw new FeishuApiError(
+				`Failed to list bitable fields: ${("msg" in data && data.msg) || `HTTP ${status}`}`,
+				"code" in data ? data.code : status,
+				data,
+			);
+		}
+
+		const hit = data.data.items.find(
+			(field) => field.ui_type === "ModifiedTime" || field.type === 1002,
+		);
+		if (hit) {
+			return hit.field_name;
+		}
+
+		hasMore = data.data.has_more;
+		pageToken = data.data.page_token ?? "";
+	}
+
+	return null;
 }
 
 export function extractAttachmentGroups(
