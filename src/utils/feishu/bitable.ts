@@ -258,6 +258,63 @@ export function extractAttachmentGroups(
 	return groups;
 }
 
+/**
+ * 裁剪 records 为缓存/渲染所需的最小形态,降低内存占用与落盘体积:
+ * - 顶层只保留 record_id / fields / created_time / last_modified_time
+ *   (automatic_fields 带回的 created_by / last_modified_by 体积大且从不渲染);
+ * - 附件对象只保留 FeishuAttachment 声明的字段;
+ * - 其余字段值递归剔除 avatar_url(人员/群组对象里最重的部分,从不渲染)。
+ * 除上述键外保持结构原样,extractTextValue 的取值行为不受影响。
+ */
+export function sanitizeRecordsForCache(
+	records: FeishuRecord[],
+): FeishuRecord[] {
+	return records.map((record) => {
+		const fields: Record<string, unknown> = {};
+		for (const [key, value] of Object.entries(record.fields ?? {})) {
+			fields[key] = sanitizeFieldValue(value);
+		}
+		return {
+			record_id: record.record_id,
+			created_time: record.created_time,
+			last_modified_time: record.last_modified_time,
+			fields,
+		};
+	});
+}
+
+function sanitizeFieldValue(value: unknown): unknown {
+	if (Array.isArray(value)) {
+		return value.map((item) => sanitizeFieldValue(item));
+	}
+
+	if (!value || typeof value !== "object") {
+		return value;
+	}
+
+	if (isAttachmentLike(value)) {
+		return {
+			file_token: value.file_token,
+			name: value.name,
+			type: value.type,
+			size: value.size,
+			url: value.url,
+			tmp_url: value.tmp_url,
+		} satisfies FeishuAttachment;
+	}
+
+	const result: Record<string, unknown> = {};
+	for (const [key, nested] of Object.entries(
+		value as Record<string, unknown>,
+	)) {
+		if (key === "avatar_url") {
+			continue;
+		}
+		result[key] = sanitizeFieldValue(nested);
+	}
+	return result;
+}
+
 export function buildLibraryCards(
 	preset: FeishuLibraryPreset,
 	records: FeishuRecord[],
