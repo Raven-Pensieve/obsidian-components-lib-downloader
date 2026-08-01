@@ -39,11 +39,11 @@ export const FEISHU_LIBRARY_PRESETS: Record<
 	},
 	xdbjs: {
 		wikiUrl:
-			"https://my.feishu.cn/wiki/KrFBwdOiUibf6PkWopWcJUTenzh?table=tbliYpzt4EGxEymU",
+			"https://my.feishu.cn/wiki/T0F0w57sfigjxukgquvcOmTGnFf?table=tblW7WM3uEAFe4qr",
 		contributeUrl:
 			"https://qrcode.ravenhogwarts.top/cps-xdbjs-lib-contribute",
 		targetFolderName: "xdbjs",
-		visibleFieldKeys: ["描述"],
+		visibleFieldKeys: ["描述", "类型"],
 	},
 	forms: {
 		wikiUrl:
