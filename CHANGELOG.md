@@ -1,3 +1,19 @@
+# [1.3.0](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/compare/1.2.1...1.3.0) (2026-08-02)
+
+
+### Features
+
+* 更新 xdb 插件官方 wiki 链接 ([160f319](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/commit/160f319d64217858cfbbe252ddfe5e11d5b89721))
+* 新增三种布局 ([6209ea0](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/commit/6209ea029fc91e62a5b528fd030c88449907fff3))
+* 增量 delta 刷新 ([0e88283](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/commit/0e88283baa3614f22365e80da9349ecfbb9c0b30))
+
+
+### Performance Improvements
+
+* 派生数据重复计算 ([825b24c](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/commit/825b24c49ddce8b8e62b4bbe097613167f404271))
+* appToken 缓存去重、并发限流 + 视口懒加载、预览图磁盘缓存 ([cd3bf19](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/commit/cd3bf191f98fa3af76eab4447000ef7a9f59990d))
+* cache.json 体积 ([9e7d06a](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/commit/9e7d06a033f94310f31336dbbeb4a93ed00c76f3))
+
 ## [1.2.1](https://github.com/Raven-Pensieve/obsidian-components-lib-downloader/compare/1.2.0...1.2.1) (2026-07-16)
 
 
