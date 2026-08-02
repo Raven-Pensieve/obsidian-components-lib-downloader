@@ -44,6 +44,14 @@ type RootTranslation = {
 		 */
 		download: string
 		/**
+		 * 复​制
+		 */
+		copy: string
+		/**
+		 * 复​制​失​败
+		 */
+		copyFailed: string
+		/**
 		 * 复​制​代​码
 		 */
 		copyCode: string
@@ -327,6 +335,20 @@ type RootTranslation = {
 			 */
 			titleDesc: string
 		}
+		layout: {
+			/**
+			 * 瀑​布​流
+			 */
+			masonry: string
+			/**
+			 * 网​格​画​廊
+			 */
+			grid: string
+			/**
+			 * 列​表
+			 */
+			list: string
+		}
 		lightbox: {
 			/**
 			 * 关​闭
@@ -584,6 +606,14 @@ export type TranslationFunctions = {
 		 * 下载
 		 */
 		download: () => LocalizedString
+		/**
+		 * 复制
+		 */
+		copy: () => LocalizedString
+		/**
+		 * 复制失败
+		 */
+		copyFailed: () => LocalizedString
 		/**
 		 * 复制代码
 		 */
@@ -849,6 +879,20 @@ export type TranslationFunctions = {
 			 * 名称 Z-A
 			 */
 			titleDesc: () => LocalizedString
+		}
+		layout: {
+			/**
+			 * 瀑布流
+			 */
+			masonry: () => LocalizedString
+			/**
+			 * 网格画廊
+			 */
+			grid: () => LocalizedString
+			/**
+			 * 列表
+			 */
+			list: () => LocalizedString
 		}
 		lightbox: {
 			/**

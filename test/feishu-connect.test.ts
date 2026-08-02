@@ -109,11 +109,11 @@ function loadIntegrationSettings(): IPluginSettings {
 
 	return {
 		feishu: {
+			...DEFAULT_SETTINGS.feishu,
 			appId,
 			appSecret,
-			defaultLibraryPreset: DEFAULT_SETTINGS.feishu.defaultLibraryPreset,
-			downloadPaths: DEFAULT_SETTINGS.feishu.downloadPaths,
 		},
+		view: DEFAULT_SETTINGS.view,
 	};
 }
 

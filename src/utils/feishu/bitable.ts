@@ -348,7 +348,9 @@ function buildLibraryCard(
 		recordId: record.record_id,
 		title,
 		description,
-		textFields: textFields.slice(0, 6),
+		// 保留全部文本字段:可见字段由 preset 的 visibleFieldKeys 决定,
+		// 在这里截断会导致排序靠后的配置字段丢失
+		textFields,
 		attachmentGroups: extractAttachmentGroups(record),
 	};
 }
