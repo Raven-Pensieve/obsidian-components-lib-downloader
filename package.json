@@ -1,6 +1,6 @@
 {
 	"name": "components-lib-downloader",
-	"version": "1.2.1",
+	"version": "1.3.0",
 	"description": "Downloads and manages components libraries files.",
 	"main": "main.js",
 	"scripts": {
