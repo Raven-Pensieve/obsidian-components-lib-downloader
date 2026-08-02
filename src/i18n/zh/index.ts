@@ -9,6 +9,8 @@ const zh = {
 		close: "关闭",
 		open: "打开",
 		download: "下载",
+		copy: "复制",
+		copyFailed: "复制失败",
 		copyCode: "复制代码",
 		copied: "已复制",
 		unknownError: "发生未知错误。",
@@ -103,6 +105,11 @@ const zh = {
 			earliestUpdated: "最早更新",
 			titleAsc: "名称 A-Z",
 			titleDesc: "名称 Z-A",
+		},
+		layout: {
+			masonry: "瀑布流",
+			grid: "网格画廊",
+			list: "列表",
 		},
 		lightbox: {
 			close: "关闭",

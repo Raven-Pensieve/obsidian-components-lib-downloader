@@ -166,6 +166,13 @@ export interface IFeishuSettings {
 	refresh: IFeishuRefreshSettings;
 }
 
+/** 库视图卡片布局：瀑布流 / 网格画廊 / 列表 */
+export type LibraryViewLayout = "masonry" | "grid" | "list";
+
+export interface IViewSettings {
+	layout: LibraryViewLayout;
+}
+
 export interface IFeishuRefreshSettings {
 	/**
 	 * 切换 preset 时是否后台静默刷新（先渲染缓存，再后台 delta 检测）。
@@ -192,6 +199,7 @@ export interface DownloadedFileState {
 
 export interface IPluginSettings {
 	feishu: IFeishuSettings;
+	view: IViewSettings;
 }
 
 export const DEFAULT_SETTINGS: IPluginSettings = {
@@ -205,5 +213,8 @@ export const DEFAULT_SETTINGS: IPluginSettings = {
 			cacheTtlMinutes: 10,
 			previewCacheTtlMinutes: 30,
 		},
+	},
+	view: {
+		layout: "masonry",
 	},
 };

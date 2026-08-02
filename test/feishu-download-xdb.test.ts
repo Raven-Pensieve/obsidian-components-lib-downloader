@@ -98,6 +98,7 @@ function loadIntegrationSettings(): IPluginSettings {
 	const env = loadEnvMap();
 	return {
 		feishu: {
+			...DEFAULT_SETTINGS.feishu,
 			appId: getEnvValue(env, "appId", "APP_ID", "FEISHU_APP_ID"),
 			appSecret: getEnvValue(
 				env,
@@ -105,9 +106,8 @@ function loadIntegrationSettings(): IPluginSettings {
 				"APP_SECRET",
 				"FEISHU_APP_SECRET",
 			),
-			defaultLibraryPreset: DEFAULT_SETTINGS.feishu.defaultLibraryPreset,
-			downloadPaths: DEFAULT_SETTINGS.feishu.downloadPaths,
 		},
+		view: DEFAULT_SETTINGS.view,
 	};
 }
 

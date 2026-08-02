@@ -10,18 +10,23 @@ import {
 	FeishuLibraryPreset,
 	FeishuLibraryPresetIcon,
 	getPresetConfig,
+	LibraryViewLayout,
 	listPresetEntries,
 } from "@src/types/types";
 import {
 	ChevronLeft,
 	ChevronRight,
 	Clock3,
+	Columns3,
+	Copy,
 	Download,
 	ExternalLink,
 	FolderOpen,
 	FolderSync,
 	Grid3X3,
 	ImageIcon,
+	LayoutGrid,
+	LayoutList,
 	Library,
 	Link2,
 	LucideIcon,
@@ -228,11 +233,24 @@ type LibraryViewAppProps = {
 
 type CardSortMode = "updated-desc" | "updated-asc" | "title-asc" | "title-desc";
 
+const LAYOUT_OPTIONS: Array<{
+	mode: LibraryViewLayout;
+	icon: LucideIcon;
+	label: () => string;
+}> = [
+	{ mode: "masonry", icon: Columns3, label: () => LL.view.layout.masonry() },
+	{ mode: "grid", icon: LayoutGrid, label: () => LL.view.layout.grid() },
+	{ mode: "list", icon: LayoutList, label: () => LL.view.layout.list() },
+];
+
 function LibraryViewApp(props: LibraryViewAppProps) {
 	const presetInfo = getPresetConfig(props.activePreset);
 	const presetLabel = getPresetLabel(props.activePreset);
 	const hasCredentials = hasFeishuCredentials(props.plugin);
 	const [sortMode, setSortMode] = useState<CardSortMode>("updated-desc");
+	const [layout, setLayout] = useState<LibraryViewLayout>(
+		props.plugin.settings.view.layout,
+	);
 	const [lightbox, setLightbox] = useState<{
 		images: string[];
 		index: number;
@@ -249,14 +267,26 @@ function LibraryViewApp(props: LibraryViewAppProps) {
 		() => sortCards(props.cards, sortMode),
 		[props.cards, sortMode],
 	);
+	const masonryColumnCount = layout === "masonry" ? columnCount : 1;
 	const sortedCardColumns = useMemo(
-		() => buildMasonryColumns(sortedCards, columnCount),
-		[sortedCards, columnCount],
+		() => buildMasonryColumns(sortedCards, masonryColumnCount),
+		[sortedCards, masonryColumnCount],
 	);
 	const handlePreview = useCallback(
 		(images: string[], index: number, title: string) =>
 			setLightbox({ images, index, title }),
 		[],
+	);
+	const handleLayoutChange = useCallback(
+		(mode: LibraryViewLayout) => {
+			setLayout(mode);
+			// 持久化到设置,重开视图时沿用;写盘失败不影响本次切换
+			void props.plugin.settingsStore.updateSettingByPath(
+				"view.layout",
+				mode,
+			);
+		},
+		[props.plugin],
 	);
 
 	// 监听 plugin 的缓存更新事件（后台 delta 刷新命中变化时触发）
@@ -295,7 +325,8 @@ function LibraryViewApp(props: LibraryViewAppProps) {
 		return () => {
 			observer.disconnect();
 		};
-	}, []);
+		// loading/layout 切换会换掉挂载 gridRef 的 section,需要重新 observe
+	}, [layout, props.loading]);
 
 	return (
 		<div className="cld-library-view">
@@ -429,6 +460,29 @@ function LibraryViewApp(props: LibraryViewAppProps) {
 							</option>
 						</select>
 					</label>
+					<div className="cld-layout-switch">
+						{LAYOUT_OPTIONS.map((option) => {
+							const Icon = option.icon;
+							return (
+								<button
+									key={option.mode}
+									type="button"
+									className={
+										option.mode === layout
+											? "cld-layout-switch-button is-active"
+											: "cld-layout-switch-button"
+									}
+									title={option.label()}
+									aria-label={option.label()}
+									onClick={() =>
+										handleLayoutChange(option.mode)
+									}
+								>
+									<Icon size={16} />
+								</button>
+							);
+						})}
+					</div>
 				</div>
 			</section>
 
@@ -437,33 +491,36 @@ function LibraryViewApp(props: LibraryViewAppProps) {
 			) : props.loading ? (
 				<section
 					ref={gridRef}
-					className="cld-library-grid"
+					className={`cld-library-grid is-${layout}`}
 					style={
 						{
 							"--cld-columns": String(columnCount),
 						} as CSSProperties
 					}
 				>
-					{buildMasonryColumns(
-						Array.from({ length: 8 }),
-						columnCount,
-					).map((column, columnIndex) => (
-						<div key={columnIndex} className="cld-library-column">
-							{column.map((item, itemIndex) => (
-								<div
-									key={`${columnIndex}-${itemIndex}-${String(item)}`}
-									className="cld-library-card is-skeleton"
-								>
-									<div className="cld-card-cover" />
-									<div className="cld-card-body">
-										<div className="cld-skeleton-line is-wide" />
-										<div className="cld-skeleton-line" />
-										<div className="cld-skeleton-line is-short" />
-									</div>
-								</div>
+					{layout === "masonry" ? (
+						buildMasonryColumns(
+							Array.from({ length: 8 }),
+							columnCount,
+						).map((column, columnIndex) => (
+							<div
+								key={columnIndex}
+								className="cld-library-column"
+							>
+								{column.map((item, itemIndex) => (
+									<SkeletonCard
+										key={`${columnIndex}-${itemIndex}-${String(item)}`}
+									/>
+								))}
+							</div>
+						))
+					) : (
+						<>
+							{Array.from({ length: 8 }).map((_, index) => (
+								<SkeletonCard key={index} />
 							))}
-						</div>
-					))}
+						</>
+					)}
 				</section>
 			) : props.cards.length === 0 ? (
 				<section className="cld-empty-state">
@@ -474,27 +531,47 @@ function LibraryViewApp(props: LibraryViewAppProps) {
 			) : (
 				<section
 					ref={gridRef}
-					className="cld-library-grid"
+					className={`cld-library-grid is-${layout}`}
 					style={
 						{
 							"--cld-columns": String(columnCount),
 						} as CSSProperties
 					}
 				>
-					{sortedCardColumns.map((column, columnIndex) => (
-						<div key={columnIndex} className="cld-library-column">
-							{column.map((card) => (
+					{layout === "masonry" ? (
+						sortedCardColumns.map((column, columnIndex) => (
+							<div
+								key={columnIndex}
+								className="cld-library-column"
+							>
+								{column.map((card) => (
+									<LibraryCard
+										key={card.recordId}
+										preset={props.activePreset}
+										plugin={props.plugin}
+										card={card}
+										layout={layout}
+										onPreview={handlePreview}
+										onDownload={props.onDownload}
+									/>
+								))}
+							</div>
+						))
+					) : (
+						<>
+							{sortedCards.map((card) => (
 								<LibraryCard
 									key={card.recordId}
 									preset={props.activePreset}
 									plugin={props.plugin}
 									card={card}
+									layout={layout}
 									onPreview={handlePreview}
 									onDownload={props.onDownload}
 								/>
 							))}
-						</div>
-					))}
+						</>
+					)}
 				</section>
 			)}
 
@@ -608,6 +685,59 @@ function LibraryViewApp(props: LibraryViewAppProps) {
 	);
 }
 
+function SkeletonCard() {
+	return (
+		<div className="cld-library-card is-skeleton">
+			<div className="cld-card-cover" />
+			<div className="cld-card-body">
+				<div className="cld-skeleton-line is-wide" />
+				<div className="cld-skeleton-line" />
+				<div className="cld-skeleton-line is-short" />
+			</div>
+		</div>
+	);
+}
+
+async function copyFieldText(text: string) {
+	try {
+		await navigator.clipboard.writeText(text);
+		new Notice(LL.common.copied());
+	} catch {
+		new Notice(LL.common.copyFailed());
+	}
+}
+
+/** 匹配字段值里的 http(s) 链接;排除常见中英文收尾标点,避免把句号括号吞进链接 */
+const FIELD_URL_PATTERN = /(https?:\/\/[^\s<>"'）】。，；！？]+)/g;
+
+/**
+ * 把字段值渲染为文本 + 可点击链接的混合内容。
+ * 非链接部分原样输出(CSS 侧用 pre-wrap 保留换行),链接在新窗口打开。
+ */
+function renderFieldValueWithLinks(value: string) {
+	const parts = value.split(FIELD_URL_PATTERN);
+	if (parts.length === 1) {
+		return value;
+	}
+
+	return parts.map((part, index) =>
+		index % 2 === 1 ? (
+			<a
+				key={index}
+				className="cld-card-field-link"
+				href={part}
+				target="_blank"
+				rel="noreferrer"
+				title={part}
+			>
+				{part}
+			</a>
+		) : (
+			part
+		),
+	);
+}
+
 /**
  * memo 化的卡片组件:props 引用稳定时(卡片数组由插件侧按 records 引用复用),
  * lightbox 开关、排序切换等父级 state 变化不再触发全部卡片重渲染。
@@ -616,6 +746,7 @@ const LibraryCard = memo(function LibraryCard(props: {
 	preset: FeishuLibraryPreset;
 	plugin: CPlugin;
 	card: FeishuLibraryCard;
+	layout: LibraryViewLayout;
 	onPreview: (images: string[], startIndex: number, title: string) => void;
 	onDownload: (recordId: string, attachment: FeishuAttachment) => void;
 }) {
@@ -708,7 +839,10 @@ const LibraryCard = memo(function LibraryCard(props: {
 	const activePreviewUrl = previewUrls[previewIndex] ?? null;
 
 	return (
-		<article ref={cardRef} className="cld-library-card">
+		<article
+			ref={cardRef}
+			className={`cld-library-card is-layout-${props.layout}`}
+		>
 			<div className="cld-card-cover">
 				{activePreviewUrl ? (
 					<button
@@ -797,20 +931,36 @@ const LibraryCard = memo(function LibraryCard(props: {
 				</header>
 
 				<div className="cld-card-fields">
-					{visibleFields.map((field) => (
-						<div key={field.key} className="cld-card-field">
-							<span className="cld-card-field-key">
-								{field.key}
-							</span>
-							<span className="cld-card-field-value">
-								{formatFieldValue(
-									props.preset,
-									field.key,
-									field.value,
-								)}
-							</span>
-						</div>
-					))}
+					{visibleFields.map((field) => {
+						const displayValue = formatFieldValue(
+							props.preset,
+							field.key,
+							field.value,
+						);
+						return (
+							<div key={field.key} className="cld-card-field">
+								<div className="cld-card-field-head">
+									<span className="cld-card-field-key">
+										{field.key}
+									</span>
+									<button
+										type="button"
+										className="cld-card-field-copy"
+										title={LL.common.copy()}
+										aria-label={LL.common.copy()}
+										onClick={() =>
+											void copyFieldText(displayValue)
+										}
+									>
+										<Copy size={12} />
+									</button>
+								</div>
+								<span className="cld-card-field-value">
+									{renderFieldValueWithLinks(displayValue)}
+								</span>
+							</div>
+						);
+					})}
 				</div>
 
 				<div className="cld-card-attachments">

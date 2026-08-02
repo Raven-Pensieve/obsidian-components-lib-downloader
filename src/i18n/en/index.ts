@@ -9,6 +9,8 @@ const en = {
 		close: "Close",
 		open: "Open",
 		download: "Download",
+		copy: "Copy",
+		copyFailed: "Copy failed",
 		copyCode: "Copy code",
 		copied: "Copied",
 		unknownError: "An unknown error occurred.",
@@ -105,6 +107,11 @@ const en = {
 			earliestUpdated: "Earliest updated",
 			titleAsc: "Title A-Z",
 			titleDesc: "Title Z-A",
+		},
+		layout: {
+			masonry: "Masonry",
+			grid: "Grid gallery",
+			list: "List",
 		},
 		lightbox: {
 			close: "Close",
